@@ -1,0 +1,32 @@
+{
+  "id": "a2ui-for-paseo",
+  "name": "A2UI for Paseo",
+  "description": "Agents ask you several decisions at once as an A2UI form in the chat, on desktop and phone.",
+  "icon": "assets/icon.png",
+  "translations": {
+    "ko": {
+      "name": "A2UI for Paseo",
+      "description": "에이전트가 여러 결정을 한 번에 묻는 A2UI 양식을 대화에 띄웁니다. PC와 휴대폰에서 모두 쓸 수 있습니다."
+    }
+  },
+  "media": [
+    "assets/screenshots/01-form.png",
+    "assets/screenshots/02-form-continued.png",
+    "assets/screenshots/03-agent-changes.png",
+    "assets/screenshots/04-conflict.png",
+    "assets/screenshots/05-large-editor.png",
+    "assets/screenshots/06-phone-form.png",
+    "assets/screenshots/07-phone-form-continued.png",
+    "assets/screenshots/08-phone-large-editor.png",
+    "assets/screenshots/09-phone-date-picker.png",
+    "assets/screenshots/10-phone-date-form.png",
+    "assets/screenshots/11-date-picker.png",
+    "assets/screenshots/12-tabs-and-slider.png",
+    "assets/screenshots/13-modal.png",
+    "assets/screenshots/14-settings.png"
+  ],
+  "requirements": {
+    "paseo": ">=0.19.1"
+  },
+  "build": [["npm", "ci", "--omit=dev", "--ignore-scripts"]]
+}

@@ -1,0 +1,22 @@
+{
+  "a.1": {
+    "seconds": 5.5,
+    "outputTokens": 255,
+    "thinkingTokens": 0
+  },
+  "b.1": {
+    "seconds": 7.9,
+    "outputTokens": 274,
+    "thinkingTokens": 0
+  },
+  "b.2": {
+    "seconds": 4.7,
+    "outputTokens": 111,
+    "thinkingTokens": 0
+  },
+  "c.1": {
+    "seconds": 9.6,
+    "outputTokens": 429,
+    "thinkingTokens": 99
+  }
+}

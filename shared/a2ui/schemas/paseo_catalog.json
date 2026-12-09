@@ -1,0 +1,131 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:a2ui-for-paseo:catalog:v1",
+  "protocolVersion": "1.0",
+  "title": "A2UI for Paseo Catalog",
+  "description": "Components the A2UI for Paseo plugin draws in addition to the A2UI basic catalog. A mix-in catalog: surfaces keep the basic catalog as their default and name this one per component with @catalogId. A component of this catalog may hold components of either catalog.",
+  "catalogId": "urn:a2ui-for-paseo:catalog:v1",
+  "instructions": "Use OpenChoicePicker for a choice that needs an \"other, type your own\" answer. Do not add a separate TextField for that answer: the component draws the text box itself. Use Question for a question that needs an explanation, instead of a Text before the input: the explanation goes in summary, longer background in details, the input in child.",
+  "components": {
+    "OpenChoicePicker": {
+      "type": "object",
+      "description": "A ChoicePicker with one more row in which the user types an answer of their own. The typed text is an element of the bound string array that equals none of the option values.",
+      "allOf": [
+        {
+          "$ref": "common_types.json#/$defs/Checkable"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "component": {
+              "const": "OpenChoicePicker"
+            },
+            "label": {
+              "$ref": "common_types.json#/$defs/DynamicString",
+              "description": "The label for the group of options."
+            },
+            "variant": {
+              "type": "string",
+              "description": "A hint for how the choice picker should be displayed and behave.",
+              "enum": ["multipleSelection", "mutuallyExclusive"],
+              "default": "mutuallyExclusive"
+            },
+            "options": {
+              "type": "array",
+              "description": "The list of available options to choose from. The free-text row is drawn after them.",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "label": {
+                    "description": "The text to display for this option.",
+                    "$ref": "common_types.json#/$defs/DynamicString"
+                  },
+                  "value": {
+                    "type": "string",
+                    "description": "The stable value associated with this option."
+                  }
+                },
+                "required": ["label", "value"],
+                "additionalProperties": false
+              }
+            },
+            "value": {
+              "$ref": "common_types.json#/$defs/DynamicStringList",
+              "description": "The list of currently selected values. This should be bound to a string array in the data model. An element that equals an option value selects that option; an element that equals no option value is the text the user typed (at most one, last). With mutuallyExclusive the array holds one option value or the typed text."
+            },
+            "displayStyle": {
+              "type": "string",
+              "description": "The display style of the component.",
+              "enum": ["checkbox", "chips"],
+              "default": "checkbox"
+            },
+            "filterable": {
+              "type": "boolean",
+              "description": "If true, displays a search input to filter the options. The free-text row is never filtered out.",
+              "default": false
+            },
+            "otherLabel": {
+              "$ref": "common_types.json#/$defs/DynamicString",
+              "description": "The label of the free-text row. When omitted the renderer uses its own wording for \"Other\"."
+            },
+            "weight": {
+              "$ref": "#/$defs/Weight"
+            }
+          },
+          "required": ["component", "options", "value"]
+        }
+      ]
+    },
+    "Question": {
+      "type": "object",
+      "description": "A question with its explanation: the title, a short summary that is always shown, longer details the user can expand, then the component that answers it.",
+      "properties": {
+        "component": {
+          "const": "Question"
+        },
+        "title": {
+          "$ref": "common_types.json#/$defs/DynamicString",
+          "description": "The question, shown first."
+        },
+        "child": {
+          "$ref": "common_types.json#/$defs/ComponentId",
+          "description": "The ID of the component that answers the question, usually one input, from any catalog. To show several, wrap them in a Column and pass its ID. An input label equal to the title is not shown a second time."
+        },
+        "summary": {
+          "$ref": "common_types.json#/$defs/DynamicString",
+          "description": "A short explanation, shown below the title. Simple Markdown as in Text."
+        },
+        "details": {
+          "$ref": "common_types.json#/$defs/DynamicString",
+          "description": "Longer background, hidden until the user expands it. Simple Markdown as in Text."
+        },
+        "weight": {
+          "$ref": "#/$defs/Weight"
+        }
+      },
+      "required": ["component", "title", "child"]
+    }
+  },
+  "$defs": {
+    "anyComponent": {
+      "oneOf": [
+        {
+          "$ref": "#/components/OpenChoicePicker"
+        },
+        {
+          "$ref": "#/components/Question"
+        }
+      ],
+      "discriminator": {
+        "propertyName": "component"
+      }
+    },
+    "anyFunction": {
+      "not": {}
+    },
+    "Weight": {
+      "type": "number",
+      "description": "The relative weight of this component within a Row or Column. This is similar to the CSS 'flex-grow' property. Note: this may ONLY be set when the component is a direct descendant of a Row or Column."
+    }
+  }
+}

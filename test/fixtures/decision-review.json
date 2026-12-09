@@ -1,0 +1,60 @@
+[
+  {
+    "version": "1.0",
+    "createSurface": {
+      "surfaceId": "feature_review",
+      "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+      "components": [
+        { "id": "root", "component": "Card", "child": "body" },
+        { "id": "body", "component": "Column", "children": ["title", "intro", "feature_list", "divider", "release_picker", "notes", "submit"] },
+        { "id": "title", "component": "Text", "text": "## Review the v2 scope" },
+        { "id": "intro", "component": "Text", "variant": "caption", "text": "Tick what to include and add a note per feature." },
+        { "id": "feature_list", "component": "List", "children": { "path": "/features", "componentId": "feature_item" } },
+        { "id": "feature_item", "component": "Column", "children": ["feature_name", "feature_include", "feature_memo"] },
+        { "id": "feature_name", "component": "Text", "text": { "@call": "formatString", "args": { "value": "**${@index(offset: 1)}. ${name}**" } } },
+        { "id": "feature_include", "component": "CheckBox", "label": "Include", "value": { "@path": "include" } },
+        { "id": "feature_memo", "component": "TextField", "label": "Memo", "value": { "@path": "memo" }, "variant": "longText", "placeholder": "Optional note" },
+        { "id": "divider", "component": "Divider" },
+        {
+          "id": "release_picker",
+          "component": "ChoicePicker",
+          "label": "Release timing",
+          "variant": "mutuallyExclusive",
+          "displayStyle": "chips",
+          "options": [
+            { "label": "This sprint", "value": "now" },
+            { "label": "Next sprint", "value": "next" },
+            { "label": "Later", "value": "later" }
+          ],
+          "value": { "@path": "/release" },
+          "@checks": [{ "condition": { "@call": "required", "args": { "value": { "@path": "/release" } } }, "message": "Pick a release timing." }]
+        },
+        { "id": "notes", "component": "TextField", "label": "Anything else?", "value": { "@path": "/notes" }, "variant": "shortText" },
+        { "id": "submit_label", "component": "Text", "text": "Submit decisions" },
+        {
+          "id": "submit",
+          "component": "Button",
+          "child": "submit_label",
+          "variant": "primary",
+          "action": {
+            "event": {
+              "name": "submit_feature_review",
+              "userMessage": "Submitted the v2 scope review",
+              "context": { "features": { "@path": "/features" }, "release": { "@path": "/release" }, "notes": { "@path": "/notes" } }
+            }
+          },
+          "@checks": [{ "condition": { "@call": "required", "args": { "value": { "@path": "/release" } } }, "message": "Pick a release timing first." }]
+        }
+      ],
+      "dataModel": {
+        "features": [
+          { "name": "Dark mode", "include": true, "memo": "" },
+          { "name": "CSV export", "include": false, "memo": "" },
+          { "name": "SSO login", "include": true, "memo": "" }
+        ],
+        "release": [],
+        "notes": ""
+      }
+    }
+  }
+]

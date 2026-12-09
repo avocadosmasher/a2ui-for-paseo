@@ -1,0 +1,532 @@
+{
+  "turns": [
+    {
+      "model": "gpt-6-luna",
+      "format": "json",
+      "turn": "a",
+      "attempts": [
+        {
+          "attempt": 1,
+          "seconds": 8.2,
+          "outputTokens": 413,
+          "thinkingTokens": 0,
+          "payloadChars": 1636,
+          "payloadTokens": 734,
+          "valid": true,
+          "category": "ok"
+        }
+      ],
+      "valid": true,
+      "retries": 0,
+      "taskProblems": [],
+      "updatedInPlace": null,
+      "guidelines": {
+        "userMessage": true,
+        "context": true,
+        "itemHeadings": true,
+        "optionIds": true
+      }
+    },
+    {
+      "model": "gpt-6-luna",
+      "format": "json",
+      "turn": "b",
+      "attempts": [
+        {
+          "attempt": 1,
+          "seconds": 6.1,
+          "outputTokens": 120,
+          "thinkingTokens": 0,
+          "payloadChars": 431,
+          "payloadTokens": 198,
+          "valid": true,
+          "category": "ok"
+        }
+      ],
+      "valid": true,
+      "retries": 0,
+      "taskProblems": [],
+      "updatedInPlace": true,
+      "guidelines": {
+        "userMessage": true,
+        "context": true,
+        "itemHeadings": true,
+        "optionIds": true
+      }
+    },
+    {
+      "model": "gpt-6-luna",
+      "format": "json",
+      "turn": "c",
+      "attempts": [
+        {
+          "attempt": 1,
+          "seconds": 11.6,
+          "outputTokens": 523,
+          "thinkingTokens": 0,
+          "payloadChars": 2165,
+          "payloadTokens": 928,
+          "valid": true,
+          "category": "ok"
+        }
+      ],
+      "valid": true,
+      "retries": 0,
+      "taskProblems": [],
+      "updatedInPlace": null,
+      "guidelines": {
+        "userMessage": true,
+        "context": true,
+        "itemHeadings": true,
+        "optionIds": true
+      }
+    },
+    {
+      "model": "gpt-6-luna",
+      "format": "express",
+      "turn": "a",
+      "attempts": [
+        {
+          "attempt": 1,
+          "seconds": 5.5,
+          "outputTokens": 255,
+          "thinkingTokens": 0,
+          "payloadChars": 968,
+          "payloadTokens": 362,
+          "valid": true,
+          "category": "ok"
+        }
+      ],
+      "valid": true,
+      "retries": 0,
+      "taskProblems": [],
+      "updatedInPlace": null,
+      "guidelines": {
+        "userMessage": true,
+        "context": true,
+        "itemHeadings": true,
+        "optionIds": true
+      }
+    },
+    {
+      "model": "gpt-6-luna",
+      "format": "express",
+      "turn": "b",
+      "attempts": [
+        {
+          "attempt": 1,
+          "seconds": 7.9,
+          "outputTokens": 274,
+          "thinkingTokens": 0,
+          "payloadChars": 1045,
+          "payloadTokens": 388,
+          "valid": false,
+          "category": "validation",
+          "error": "A2UI Express was rejected; nothing was rendered. Fix these and call a2ui_review_render again with the corrected express:\n- /express: surface \"release_features\" already exists; delete it first or use updateComponents/updateDataModel\nTo change a form that is already shown, write surface(\"<its id>\") followed only by the changed components and $/path = value lines, without root (or surface(\"<id>\", update=true) when root changes too)."
+        },
+        {
+          "attempt": 2,
+          "seconds": 4.7,
+          "outputTokens": 111,
+          "thinkingTokens": 0,
+          "payloadChars": 401,
+          "payloadTokens": 161,
+          "valid": true,
+          "category": "ok"
+        }
+      ],
+      "valid": true,
+      "retries": 1,
+      "taskProblems": [],
+      "updatedInPlace": true,
+      "guidelines": {
+        "userMessage": true,
+        "context": true,
+        "itemHeadings": true,
+        "optionIds": true
+      }
+    },
+    {
+      "model": "gpt-6-luna",
+      "format": "express",
+      "turn": "c",
+      "attempts": [
+        {
+          "attempt": 1,
+          "seconds": 9.6,
+          "outputTokens": 330,
+          "thinkingTokens": 99,
+          "payloadChars": 1286,
+          "payloadTokens": 465,
+          "valid": true,
+          "category": "ok"
+        }
+      ],
+      "valid": true,
+      "retries": 0,
+      "taskProblems": [],
+      "updatedInPlace": null,
+      "guidelines": {
+        "userMessage": true,
+        "context": true,
+        "itemHeadings": true,
+        "optionIds": true
+      }
+    },
+    {
+      "model": "haiku-5.5",
+      "format": "json",
+      "turn": "a",
+      "attempts": [
+        {
+          "attempt": 1,
+          "seconds": 4.3,
+          "outputTokens": 752,
+          "thinkingTokens": 0,
+          "payloadChars": 1568,
+          "payloadTokens": 715,
+          "valid": true,
+          "category": "ok"
+        }
+      ],
+      "valid": true,
+      "retries": 0,
+      "taskProblems": [],
+      "updatedInPlace": null,
+      "guidelines": {
+        "userMessage": true,
+        "context": true,
+        "itemHeadings": true,
+        "optionIds": true
+      }
+    },
+    {
+      "model": "haiku-5.5",
+      "format": "json",
+      "turn": "b",
+      "attempts": [
+        {
+          "attempt": 1,
+          "seconds": 4.4,
+          "outputTokens": 233,
+          "thinkingTokens": 415,
+          "payloadChars": 420,
+          "payloadTokens": 196,
+          "valid": true,
+          "category": "ok"
+        }
+      ],
+      "valid": true,
+      "retries": 0,
+      "taskProblems": [],
+      "updatedInPlace": true,
+      "guidelines": {
+        "userMessage": true,
+        "context": true,
+        "itemHeadings": true,
+        "optionIds": true
+      }
+    },
+    {
+      "model": "haiku-5.5",
+      "format": "json",
+      "turn": "c",
+      "attempts": [
+        {
+          "attempt": 1,
+          "seconds": 8.5,
+          "outputTokens": 1108,
+          "thinkingTokens": 718,
+          "payloadChars": 2203,
+          "payloadTokens": 946,
+          "valid": false,
+          "category": "validation",
+          "error": "A2UI validation failed; nothing was rendered. Fix these and call a2ui_review_render again with the corrected messages:\n- /messages/0/createSurface/components/8: unknown property \"checks\""
+        },
+        {
+          "attempt": 2,
+          "seconds": 5.1,
+          "outputTokens": 1109,
+          "thinkingTokens": 49,
+          "payloadChars": 2204,
+          "payloadTokens": 947,
+          "valid": true,
+          "category": "ok"
+        }
+      ],
+      "valid": true,
+      "retries": 1,
+      "taskProblems": [],
+      "updatedInPlace": null,
+      "guidelines": {
+        "userMessage": true,
+        "context": true,
+        "itemHeadings": true,
+        "optionIds": true
+      }
+    },
+    {
+      "model": "haiku-5.5",
+      "format": "express",
+      "turn": "a",
+      "attempts": [
+        {
+          "attempt": 1,
+          "seconds": 7.6,
+          "outputTokens": 332,
+          "thinkingTokens": 1173,
+          "payloadChars": 921,
+          "payloadTokens": 354,
+          "valid": true,
+          "category": "ok"
+        }
+      ],
+      "valid": true,
+      "retries": 0,
+      "taskProblems": [],
+      "updatedInPlace": null,
+      "guidelines": {
+        "userMessage": true,
+        "context": true,
+        "itemHeadings": true,
+        "optionIds": true
+      }
+    },
+    {
+      "model": "haiku-5.5",
+      "format": "express",
+      "turn": "b",
+      "attempts": [
+        {
+          "attempt": 1,
+          "seconds": 3.6,
+          "outputTokens": 146,
+          "thinkingTokens": 239,
+          "payloadChars": 398,
+          "payloadTokens": 161,
+          "valid": true,
+          "category": "ok"
+        }
+      ],
+      "valid": true,
+      "retries": 0,
+      "taskProblems": [],
+      "updatedInPlace": true,
+      "guidelines": {
+        "userMessage": true,
+        "context": true,
+        "itemHeadings": true,
+        "optionIds": true
+      }
+    },
+    {
+      "model": "haiku-5.5",
+      "format": "express",
+      "turn": "c",
+      "attempts": [
+        {
+          "attempt": 1,
+          "seconds": 11.3,
+          "outputTokens": 512,
+          "thinkingTokens": 1952,
+          "payloadChars": 1281,
+          "payloadTokens": 476,
+          "valid": true,
+          "category": "ok"
+        }
+      ],
+      "valid": true,
+      "retries": 0,
+      "taskProblems": [],
+      "updatedInPlace": null,
+      "guidelines": {
+        "userMessage": true,
+        "context": true,
+        "itemHeadings": true,
+        "optionIds": true
+      }
+    },
+    {
+      "model": "sonnet-5.5",
+      "format": "json",
+      "turn": "a",
+      "attempts": [
+        {
+          "attempt": 1,
+          "seconds": 5.8,
+          "outputTokens": 805,
+          "thinkingTokens": 0,
+          "payloadChars": 1985,
+          "payloadTokens": 905,
+          "valid": true,
+          "category": "ok"
+        }
+      ],
+      "valid": true,
+      "retries": 0,
+      "taskProblems": [],
+      "updatedInPlace": null,
+      "guidelines": {
+        "userMessage": true,
+        "context": true,
+        "itemHeadings": true,
+        "optionIds": true
+      }
+    },
+    {
+      "model": "sonnet-5.5",
+      "format": "json",
+      "turn": "b",
+      "attempts": [
+        {
+          "attempt": 1,
+          "seconds": 3.4,
+          "outputTokens": 178,
+          "thinkingTokens": 106,
+          "payloadChars": 394,
+          "payloadTokens": 173,
+          "valid": true,
+          "category": "ok"
+        }
+      ],
+      "valid": true,
+      "retries": 0,
+      "taskProblems": [],
+      "updatedInPlace": true,
+      "guidelines": {
+        "userMessage": true,
+        "context": true,
+        "itemHeadings": true,
+        "optionIds": true
+      }
+    },
+    {
+      "model": "sonnet-5.5",
+      "format": "json",
+      "turn": "c",
+      "attempts": [
+        {
+          "attempt": 1,
+          "seconds": 8.5,
+          "outputTokens": 1143,
+          "thinkingTokens": 109,
+          "payloadChars": 2654,
+          "payloadTokens": 1200,
+          "valid": true,
+          "category": "ok"
+        }
+      ],
+      "valid": true,
+      "retries": 0,
+      "taskProblems": [],
+      "updatedInPlace": null,
+      "guidelines": {
+        "userMessage": true,
+        "context": true,
+        "itemHeadings": true,
+        "optionIds": true
+      }
+    },
+    {
+      "model": "sonnet-5.5",
+      "format": "express",
+      "turn": "a",
+      "attempts": [
+        {
+          "attempt": 1,
+          "seconds": 3.7,
+          "outputTokens": 414,
+          "thinkingTokens": 0,
+          "payloadChars": 1165,
+          "payloadTokens": 429,
+          "valid": true,
+          "category": "ok"
+        }
+      ],
+      "valid": true,
+      "retries": 0,
+      "taskProblems": [],
+      "updatedInPlace": null,
+      "guidelines": {
+        "userMessage": true,
+        "context": true,
+        "itemHeadings": true,
+        "optionIds": true
+      }
+    },
+    {
+      "model": "sonnet-5.5",
+      "format": "express",
+      "turn": "b",
+      "attempts": [
+        {
+          "attempt": 1,
+          "seconds": 2.2,
+          "outputTokens": 146,
+          "thinkingTokens": 0,
+          "payloadChars": 398,
+          "payloadTokens": 161,
+          "valid": true,
+          "category": "ok"
+        }
+      ],
+      "valid": true,
+      "retries": 0,
+      "taskProblems": [],
+      "updatedInPlace": true,
+      "guidelines": {
+        "userMessage": true,
+        "context": true,
+        "itemHeadings": true,
+        "optionIds": true
+      }
+    },
+    {
+      "model": "sonnet-5.5",
+      "format": "express",
+      "turn": "c",
+      "attempts": [
+        {
+          "attempt": 1,
+          "seconds": 6.3,
+          "outputTokens": 550,
+          "thinkingTokens": 209,
+          "payloadChars": 1414,
+          "payloadTokens": 526,
+          "valid": true,
+          "category": "ok"
+        }
+      ],
+      "valid": true,
+      "retries": 0,
+      "taskProblems": [],
+      "updatedInPlace": null,
+      "guidelines": {
+        "userMessage": true,
+        "context": true,
+        "itemHeadings": true,
+        "optionIds": true
+      }
+    }
+  ],
+  "comprehension": [
+    {
+      "model": "gpt-6-luna",
+      "score": 6,
+      "of": 6,
+      "wrong": []
+    },
+    {
+      "model": "haiku-5.5",
+      "score": 6,
+      "of": 6,
+      "wrong": []
+    },
+    {
+      "model": "sonnet-5.5",
+      "score": 6,
+      "of": 6,
+      "wrong": []
+    }
+  ]
+}

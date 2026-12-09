@@ -1,0 +1,77 @@
+/**
+ * The catalogs this renderer supports and how a component finds its catalog.
+ *
+ * Two catalogs: the A2UI v1.0 basic catalog and the plugin's own mix-in catalog
+ * (`./schemas/paseo_catalog.json`), which adds two components, `OpenChoicePicker` and
+ * `Question`. Forms keep the basic catalog as their surface default and name the mix-in per
+ * component with `@catalogId` (spec: "Mixable catalogs and component resolution logic").
+ * Component ids are per surface, not per catalog, so a `Question` holds a component of
+ * either catalog.
+ *
+ * No catalog JSON is imported here, so client code may import this module.
+ */
+import { BASIC_CATALOG_ID, BASIC_COMPONENTS, COMPONENT_CATALOG_KEY } from "./spec";
+
+/** Catalog id of the plugin's mix-in catalog (`$id` and `catalogId` of its document). */
+export const PASEO_CATALOG_ID = "urn:a2ui-for-paseo:catalog:v1";
+
+/** A choice with a built-in "type your own" row. */
+export const OPEN_CHOICE_PICKER = "OpenChoicePicker";
+
+/** A question with its explanation (title, summary, folded details) above the component that answers it. */
+export const QUESTION = "Question";
+
+/** The components of the mix-in catalog. */
+export const PASEO_COMPONENTS = [OPEN_CHOICE_PICKER, QUESTION] as const;
+
+/** Every catalog a surface, a component or a function call may name. */
+export const SUPPORTED_CATALOG_IDS: readonly string[] = [BASIC_CATALOG_ID, PASEO_CATALOG_ID];
+
+/** Component names by catalog. No name is in two catalogs (a test keeps it so). */
+export const CATALOG_COMPONENTS: Readonly<Record<string, readonly string[]>> = {
+  [BASIC_CATALOG_ID]: BASIC_COMPONENTS,
+  [PASEO_CATALOG_ID]: PASEO_COMPONENTS,
+};
+
+export function isSupportedCatalog(catalogId: unknown): catalogId is string {
+  return typeof catalogId === "string" && SUPPORTED_CATALOG_IDS.includes(catalogId);
+}
+
+/**
+ * Child-reference properties of the mix-in components, as `CHILD_REFERENCE_PROPERTIES` in
+ * `./spec.ts` lists them for the basic catalog. `OpenChoicePicker` has no children; `Question`
+ * has one, `child` (a `ComponentId`, like the basic `Card`'s).
+ */
+export const PASEO_CHILD_REFERENCE_PROPERTIES: Readonly<Record<string, { single?: readonly string[]; list?: readonly string[]; tabs?: true }>> = {
+  [OPEN_CHOICE_PICKER]: {},
+  [QUESTION]: { single: ["child"] },
+};
+
+/** The catalog that declares a component of this name, or null. */
+export function catalogDefining(componentType: string): string | null {
+  for (const catalogId of SUPPORTED_CATALOG_IDS) {
+    if (CATALOG_COMPONENTS[catalogId]!.includes(componentType)) return catalogId;
+  }
+  return null;
+}
+
+/**
+ * The catalog a component resolves to, in the spec's order: its own `@catalogId`, else the
+ * default of its surface, else none (null: a resolution error, there is no fallback).
+ * `surfaceCatalogId` is what `createSurface` named, or null when it named nothing.
+ */
+export function resolveCatalogId(component: { readonly [key: string]: unknown }, surfaceCatalogId: string | null | undefined): string | null {
+  const own = component[COMPONENT_CATALOG_KEY];
+  if (typeof own === "string") return own;
+  return typeof surfaceCatalogId === "string" ? surfaceCatalogId : null;
+}
+
+/** Whether `component` is the mix-in's `OpenChoicePicker`: by its name and by its resolved catalog. */
+export function isOpenChoicePicker(component: { readonly [key: string]: unknown }, surfaceCatalogId: string | null | undefined): boolean {
+  return component.component === OPEN_CHOICE_PICKER && resolveCatalogId(component, surfaceCatalogId) === PASEO_CATALOG_ID;
+}
+
+/** Whether `component` is the mix-in's `Question`: by its name and by its resolved catalog. */
+export function isQuestion(component: { readonly [key: string]: unknown }, surfaceCatalogId: string | null | undefined): boolean {
+  return component.component === QUESTION && resolveCatalogId(component, surfaceCatalogId) === PASEO_CATALOG_ID;
+}

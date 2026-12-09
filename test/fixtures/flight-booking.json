@@ -1,0 +1,60 @@
+[
+  {
+    "version": "1.0",
+    "createSurface": {
+      "surfaceId": "flight",
+      "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+      "components": [
+        { "id": "root", "component": "Card", "child": "body" },
+        { "id": "body", "component": "Column", "children": ["title", "price_row", "summary", "legs", "seat", "name", "agree", "book"] },
+        { "id": "title", "component": "Text", "text": "## Seoul to Tokyo" },
+        { "id": "price_row", "component": "Row", "children": ["price_caption", "price"] },
+        { "id": "price_caption", "component": "Text", "variant": "caption", "text": "Price" },
+        { "id": "price", "component": "Text", "text": { "@call": "formatString", "args": { "value": "**${/price/amount}원**" } } },
+        { "id": "summary", "component": "Text", "text": { "@path": "/description" } },
+        { "id": "legs", "component": "List", "children": { "path": "/legs", "componentId": "leg" } },
+        { "id": "leg", "component": "Column", "children": ["leg_title", "leg_time", "leg_meal"] },
+        { "id": "leg_title", "component": "Text", "text": { "@call": "formatString", "args": { "value": "${@index(offset: 1)}. ${from} - ${to}" } } },
+        { "id": "leg_time", "component": "Text", "text": { "@path": "time" } },
+        { "id": "leg_meal", "component": "TextField", "label": "Meal", "value": { "@path": "meal" } },
+        {
+          "id": "seat",
+          "component": "ChoicePicker",
+          "label": "Seat",
+          "variant": "mutuallyExclusive",
+          "options": [
+            { "label": "Window", "value": "window" },
+            { "label": "Aisle", "value": "aisle" }
+          ],
+          "value": { "@path": "/seat" }
+        },
+        { "id": "name", "component": "TextField", "label": "Passenger name", "value": { "@path": "/passenger/name" } },
+        { "id": "agree", "component": "CheckBox", "label": "I accept the fare rules", "value": { "@path": "/agree" } },
+        { "id": "book_label", "component": "Text", "text": "Book" },
+        {
+          "id": "book",
+          "component": "Button",
+          "child": "book_label",
+          "variant": "primary",
+          "action": {
+            "event": {
+              "name": "book",
+              "context": { "price": { "@path": "/price/amount" }, "seat": { "@path": "/seat" }, "name": { "@path": "/passenger/name" } }
+            }
+          }
+        }
+      ],
+      "dataModel": {
+        "price": { "amount": "320,000" },
+        "description": "Economy, 1 checked bag",
+        "legs": [
+          { "from": "ICN", "to": "NRT", "time": "09:10", "meal": "" },
+          { "from": "NRT", "to": "ICN", "time": "18:40", "meal": "" }
+        ],
+        "seat": ["window"],
+        "passenger": { "name": "" },
+        "agree": false
+      }
+    }
+  }
+]

@@ -1,0 +1,18 @@
+surface("feature_review")
+$/features = [{name: "Dark mode", include: true, memo: ""}, {name: "CSV export", include: false, memo: ""}, {name: "SSO login", include: true, memo: ""}]
+$/release = []
+$/notes = ""
+root = Card(body)
+body = Column([title, intro, feature_list, divider, release_picker, notes, submit])
+title = Text("## Review the v2 scope")
+intro = Text("Tick what to include and add a note per feature.", "caption")
+feature_list = List(_template($/features, feature_item))
+feature_item = Column([feature_name, feature_include, feature_memo])
+feature_name = Text(formatString("**${@index(offset: 1)}. ${name}**"))
+feature_include = CheckBox("Include", $include)
+feature_memo = TextField("Memo", $memo, "Optional note", "longText")
+divider = Divider()
+release_picker = ChoicePicker("Release timing", "mutuallyExclusive", [{label: "This sprint", value: "now"}, {label: "Next sprint", value: "next"}, {label: "Later", value: "later"}], $/release, "chips", ?required("Pick a release timing."))
+notes = TextField("Anything else?", $/notes, _, "shortText")
+submit_label = Text("Submit decisions")
+submit = Button(submit_label, "primary", Event("submit_feature_review", {features: $/features, release: $/release, notes: $/notes}, userMessage="Submitted the v2 scope review"), ?required($/release, "Pick a release timing first."))

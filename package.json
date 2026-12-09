@@ -1,0 +1,45 @@
+{
+  "name": "a2ui-for-paseo",
+  "private": true,
+  "version": "0.0.0",
+  "files": [
+    "paseo-plugin.json",
+    "OVERVIEW.md",
+    "OVERVIEW.*.md",
+    "THIRD_PARTY_NOTICES.md",
+    "assets/",
+    "index.client.ts",
+    "index.client.tsx",
+    "index.server.ts",
+    "index.server.tsx",
+    "client/",
+    "server/",
+    "shared/"
+  ],
+  "scripts": {
+    "typecheck": "tsc --noEmit && tsc --noEmit -p scripts",
+    "test": "vitest run --dir test",
+    "measure": "vitest run --config scripts/measure/vitest.config.ts",
+    "build:express": "node scripts/vendor/build-express.mjs"
+  },
+  "devDependencies": {
+    "@a2ui/agent": "0.3.0",
+    "@getpaseo/plugin": "0.19.1",
+    "@tanstack/react-query": "^5.90.11",
+    "@types/node": "26.6.11",
+    "@types/react": "~19.2.0",
+    "react": "19.1.0",
+    "react-native": "0.81.5",
+    "rolldown": "1.3.4",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2",
+    "yaml": "^2.9.1",
+    "zod": "^4.4.3"
+  },
+  "dependencies": {
+    "ajv": "^8.20.0",
+    "ajv-formats": "^3.0.1"
+  },
+  "description": "Interactive A2UI v1.0 forms in the Paseo chat timeline.",
+  "license": "Apache-2.0"
+}
