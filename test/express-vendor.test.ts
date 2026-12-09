@@ -393,7 +393,7 @@ describe("vendored Express compiler: two catalogs, same behaviour as @a2ui/agent
     expect(ours.id).toBe("urn:a2ui-for-paseo:catalog:v1");
     expect(ours.protocolVersion).toBe(officialMixIn.protocolVersion);
     expect([...ours.components.keys()]).toEqual([...officialMixIn.components.keys()]);
-    expect([...ours.components.keys()]).toEqual(["OpenChoicePicker", "Question"]);
+    expect([...ours.components.keys()]).toEqual(["OpenChoicePicker", "Question", "StylePreview"]);
     // A catalog without functions: its `anyFunction` union admits nothing and lists nothing.
     expect([...ours.functions.keys()]).toEqual([...officialMixIn.functions.keys()]);
     expect(ours.functions.size).toBe(0);

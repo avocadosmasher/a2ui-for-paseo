@@ -2,10 +2,10 @@
  * The catalogs this renderer supports and how a component finds its catalog.
  *
  * Two catalogs: the A2UI v1.0 basic catalog and the plugin's own mix-in catalog
- * (`./schemas/paseo_catalog.json`), which adds two components, `OpenChoicePicker` and
- * `Question`. Forms keep the basic catalog as their surface default and name the mix-in per
+ * (`./schemas/paseo_catalog.json`), which adds three components, `OpenChoicePicker`,
+ * `Question` and `StylePreview`. Forms keep the basic catalog as their surface default and name the mix-in per
  * component with `@catalogId` (spec: "Mixable catalogs and component resolution logic").
- * Component ids are per surface, not per catalog, so a `Question` holds a component of
+ * Component ids are per surface, not per catalog, so a `Question` or a `StylePreview` holds a component of
  * either catalog.
  *
  * No catalog JSON is imported here, so client code may import this module.
@@ -21,8 +21,11 @@ export const OPEN_CHOICE_PICKER = "OpenChoicePicker";
 /** A question with its explanation (title, summary, folded details) above the component that answers it. */
 export const QUESTION = "Question";
 
+/** A sample (one child) drawn with style values that may follow an input, so the user sees what is being chosen. */
+export const STYLE_PREVIEW = "StylePreview";
+
 /** The components of the mix-in catalog. */
-export const PASEO_COMPONENTS = [OPEN_CHOICE_PICKER, QUESTION] as const;
+export const PASEO_COMPONENTS = [OPEN_CHOICE_PICKER, QUESTION, STYLE_PREVIEW] as const;
 
 /** Every catalog a surface, a component or a function call may name. */
 export const SUPPORTED_CATALOG_IDS: readonly string[] = [BASIC_CATALOG_ID, PASEO_CATALOG_ID];
@@ -40,11 +43,12 @@ export function isSupportedCatalog(catalogId: unknown): catalogId is string {
 /**
  * Child-reference properties of the mix-in components, as `CHILD_REFERENCE_PROPERTIES` in
  * `./spec.ts` lists them for the basic catalog. `OpenChoicePicker` has no children; `Question`
- * has one, `child` (a `ComponentId`, like the basic `Card`'s).
+ * and `StylePreview` have one, `child` (a `ComponentId`, like the basic `Card`'s).
  */
 export const PASEO_CHILD_REFERENCE_PROPERTIES: Readonly<Record<string, { single?: readonly string[]; list?: readonly string[]; tabs?: true }>> = {
   [OPEN_CHOICE_PICKER]: {},
   [QUESTION]: { single: ["child"] },
+  [STYLE_PREVIEW]: { single: ["child"] },
 };
 
 /** The catalog that declares a component of this name, or null. */
@@ -74,4 +78,9 @@ export function isOpenChoicePicker(component: { readonly [key: string]: unknown 
 /** Whether `component` is the mix-in's `Question`: by its name and by its resolved catalog. */
 export function isQuestion(component: { readonly [key: string]: unknown }, surfaceCatalogId: string | null | undefined): boolean {
   return component.component === QUESTION && resolveCatalogId(component, surfaceCatalogId) === PASEO_CATALOG_ID;
+}
+
+/** Whether `component` is the mix-in's `StylePreview`: by its name and by its resolved catalog. */
+export function isStylePreview(component: { readonly [key: string]: unknown }, surfaceCatalogId: string | null | undefined): boolean {
+  return component.component === STYLE_PREVIEW && resolveCatalogId(component, surfaceCatalogId) === PASEO_CATALOG_ID;
 }

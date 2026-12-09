@@ -28,12 +28,16 @@ To move to a newer spec version, replace these files and update `shared/a2ui/spe
 ## Not vendored: `paseo_catalog.json`
 
 `paseo_catalog.json` is not a copy from the A2UI project. It is this plugin's own catalog
-(`urn:a2ui-for-paseo:catalog:v1`, two components, `OpenChoicePicker` and `Question`), written to
+(`urn:a2ui-for-paseo:catalog:v1`, three components, `OpenChoicePicker`, `Question` and
+`StylePreview`), written to
 the A2UI v1.0 catalog rules and licensed with the plugin (Apache-2.0). The definition of
 `OpenChoicePicker` starts from the basic catalog's `ChoicePicker` (same properties, plus
-`otherLabel`); `Question` is the plugin's own (a title, a summary, details and one child). The
+`otherLabel`); `Question` is the plugin's own (a title, a summary, details and one child), and so is
+`StylePreview` (one child, a label, and nine style values typed as `DynamicNumber` or
+`DynamicString`; the colour pattern `^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$` is the one the spec's
+catalog guide uses for a colour). The
 catalog's `Weight` leaf definition is a copy of the basic catalog's, because a catalog may not
 reference another catalog. `server/validation/schemas.ts` registers it next to the basic catalog
-as `paseo_catalog.json`; `test/open-choice-catalog.test.ts` and `test/question.test.ts` check it
+as `paseo_catalog.json`; `test/open-choice-catalog.test.ts`, `test/question.test.ts` and `test/style-preview.test.ts` check it
 against the official `catalog_definition.json`. See `ARCHITECTURE.md`, "Catalogs and the
 plugin's own components".

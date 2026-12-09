@@ -1,6 +1,7 @@
 /** Basic catalog `Icon`: a catalog name mapped to a Lucide icon (unknown names fall back to a
  * plain circle), or an `svgPath` drawn as inline SVG. Uses the colour of the surrounding
- * content (e.g. inside a primary Button), else the text colour. */
+ * content (e.g. inside a primary Button), else the foreground colour of a `StylePreview`
+ * around it, else the text colour. */
 import { Icon as PluginIcon } from "@getpaseo/plugin/client/ui";
 import { Component, useContext, type ReactNode } from "react";
 import { View } from "react-native";
@@ -8,6 +9,7 @@ import { isJsonObject } from "../../shared/model/json";
 import { evaluateSafe, evaluateString } from "../../shared/eval/evaluate";
 import { isDataBinding } from "../../shared/a2ui/dynamic";
 import { ContentColorContext, useRenderContext } from "../renderer/context";
+import { PreviewStyleContext } from "../renderer/preview-style";
 import { leafMargin } from "../renderer/styles";
 import { FALLBACK_ICON, humanizeIconName, iconLabelKey, lucideNameFor, svgFromPath } from "./icon-map";
 import type { ComponentProps } from "./types";
@@ -28,7 +30,8 @@ export class IconBoundary extends Component<{ fallback: ReactNode; children: Rea
 export function IconComponent({ def, scope, a11y }: ComponentProps) {
   const { theme, layout, t } = useRenderContext();
   const inherited = useContext(ContentColorContext);
-  const color = inherited ?? theme.colors.foreground;
+  const preview = useContext(PreviewStyleContext);
+  const color = inherited ?? preview?.color ?? theme.colors.foreground;
 
   // `name` is a catalog name, a binding to one, or { svgPath }.
   const raw = isDataBinding(def.name) ? evaluateSafe(def.name, scope).value : def.name;

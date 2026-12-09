@@ -13,7 +13,7 @@
  * the message. Callers must have checked the nesting depth first (`guards.ts`).
  */
 import type { ErrorObject } from "ajv";
-import { OPEN_CHOICE_PICKER, QUESTION } from "../../shared/a2ui/catalogs";
+import { OPEN_CHOICE_PICKER, QUESTION, STYLE_PREVIEW } from "../../shared/a2ui/catalogs";
 import { isIdentifier } from "../../shared/a2ui/identifier";
 import { BASIC_FUNCTIONS, CALL_KEY, CHECKS_KEY, COMPONENT_CATALOG_KEY, INDEX_FUNCTION, PATH_KEY } from "../../shared/a2ui/spec";
 import { isReservedDirectiveKey } from "../../shared/a2ui/dynamic";
@@ -208,7 +208,9 @@ function walk(schema: unknown, local: Schema, value: unknown, path: string, issu
   if (ref) {
     const name = commonRefName(ref, local);
     if (name && LEAF_TYPES.has(name)) {
+      const before = issues.length;
       checkLeaf(name, value, path, issues);
+      if (issues.length === before) checkLiteralLimits(schema, value, path, issues);
       return;
     }
     if (name && TRAIT_TYPES.has(name)) {
@@ -272,6 +274,33 @@ function checkFreeValue(value: unknown, path: string, issues: Issue[]): void {
     if (isReservedDirectiveKey(key)) {
       issues.push({ path: `${path}/${key}`, message: `keys starting with a single "@" are reserved; escape a literal key as "@${key}"` });
     } else checkFreeValue(entry, `${path}/${key}`, issues);
+  }
+}
+
+const HEX_COLOR_PATTERN = "^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$";
+const BINDING_HINT = 'a {"@path": "/pointer"} binding';
+
+/**
+ * Limits a catalog states next to a Dynamic common type (`pattern`, `minimum`, `maximum`: the
+ * style values of the mix-in's StylePreview). They constrain a literal only: a JSON Schema
+ * `pattern` applies to strings and a range to numbers, so a binding or a call passes, and the
+ * renderer falls back or clamps what it resolves to. `shallow` leaves these keywords out with
+ * the leaf type, so they are checked here, with a message that says what to write.
+ */
+function checkLiteralLimits(schema: Schema, value: unknown, path: string, issues: Issue[]): void {
+  if (typeof value === "string" && typeof schema.pattern === "string" && !new RegExp(schema.pattern, "u").test(value)) {
+    const names = /^\^\(([\w|]+)\)\$$/.exec(schema.pattern)?.[1]?.split("|");
+    if (schema.pattern === HEX_COLOR_PATTERN) issues.push({ path, message: `${quote(value)} is not a colour: use "#RGB" or "#RRGGBB" (e.g. "#3366cc"), or ${BINDING_HINT}` });
+    else if (names) issues.push({ path, message: `must be one of ${names.map((name) => JSON.stringify(name)).join(", ")}, or ${BINDING_HINT}` });
+    else issues.push({ path, message: `must match the pattern ${schema.pattern}` });
+  }
+  if (typeof value === "number") {
+    const min = typeof schema.minimum === "number" ? schema.minimum : null;
+    const max = typeof schema.maximum === "number" ? schema.maximum : null;
+    if ((min !== null && value < min) || (max !== null && value > max)) {
+      const range = min !== null && max !== null ? `the range ${min} to ${max}` : min !== null ? `the range from ${min}` : `the range up to ${max}`;
+      issues.push({ path, message: `${value} is outside ${range}` });
+    }
   }
 }
 
@@ -515,7 +544,7 @@ export function catalogOfComponent(component: Record<string, unknown>, context: 
 /**
  * A `createSurface` that names the mix-in catalog as the surface default, with basic
  * components that name no catalog. The usual shape is the other way round, and it is the
- * one to recommend: the mix-in has two components and no functions. One message for the
+ * one to recommend: the mix-in has three components and no functions. One message for the
  * whole surface (it is the same for every such component, and reported once). It leads with
  * the fix, in one sentence; the reason and the other way out follow.
  */
@@ -566,6 +595,39 @@ function checksHint(type: string, key: string, checkable: boolean): string | nul
   return type === QUESTION
     ? `${unknown}: a ${QUESTION} takes no checks; put ${quote(CHECKS_KEY)} on its input (the component "child" names)`
     : `${unknown}: ${quote(type)} takes no checks; put ${quote(CHECKS_KEY)} on an input or a Button`;
+}
+
+/** Names agents reach for from CSS or React Native, and the StylePreview property that is meant. */
+const STYLE_PREVIEW_ALIASES: Readonly<Record<string, string>> = {
+  textColor: "color",
+  fontColor: "color",
+  foregroundColor: "color",
+  background: "backgroundColor",
+  bgColor: "backgroundColor",
+  borderRadius: "cornerRadius",
+  radius: "cornerRadius",
+  size: "fontSize",
+  textSize: "fontSize",
+  bold: "fontWeight",
+  alpha: "opacity",
+  title: "label",
+  caption: "label",
+  children: "child",
+  content: "child",
+};
+
+/**
+ * An unknown property on a StylePreview: the property that is meant when the name is a known
+ * other spelling, else the list of what it takes (an agent that sends `style` or CSS text is
+ * told that the values are data). `null` for every other component.
+ */
+function stylePreviewHint(type: string, key: string, definition: Schema): string | null {
+  if (type !== STYLE_PREVIEW) return null;
+  const unknown = `unknown property ${quote(key)}`;
+  const alias = Object.prototype.hasOwnProperty.call(STYLE_PREVIEW_ALIASES, key) ? STYLE_PREVIEW_ALIASES[key]! : null;
+  if (alias) return `${unknown}: did you mean ${quote(alias)}?`;
+  const styles = Object.keys((definition.properties ?? {}) as Schema).filter((name) => !["component", "child", "label", "weight"].includes(name));
+  return `${unknown}: ${STYLE_PREVIEW} takes no CSS and no style object, only: ${styles.join(", ")}`;
 }
 
 /** A component whose type is declared in `home` but resolves to `target`: what to change. */
@@ -629,9 +691,12 @@ export function explainComponent(component: unknown, path: string, context: Cata
     const badTag = home === PASEO_CATALOG && tag !== undefined && typeof tag !== "string" && issue.path === `${path}/${COMPONENT_CATALOG_KEY}`;
     const unknownKey = issue.path === path ? /^unknown property "(@?checks)"$/.exec(issue.message)?.[1] : undefined;
     const checks = unknownKey ? checksHint(type, unknownKey, checkable) : null;
+    const anyUnknown = issue.path === path ? /^unknown property "(.+)"$/.exec(issue.message)?.[1] : undefined;
+    const style = anyUnknown !== undefined && !checks && !anyUnknown.startsWith("@") ? stylePreviewHint(type, anyUnknown, definition) : null;
     if (misplaced) issues.push({ path, message: OTHER_LABEL_HINT });
     else if (badTag) issues.push({ path: issue.path, message: `must be the string ${quote(PASEO_CATALOG.id)}, got ${describe(tag)}` });
     else if (checks) issues.push({ path, message: checks });
+    else if (style) issues.push({ path, message: style });
     else issues.push(issue);
   }
   return dedupe(issues);

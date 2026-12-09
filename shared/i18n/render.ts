@@ -36,6 +36,15 @@ const PART_KEYS: Readonly<Record<string, StoredKey>> = {
   otherLabel: "stored.part.otherLabel",
   summary: "stored.part.summary",
   details: "stored.part.details",
+  fontSize: "stored.part.fontSize",
+  fontWeight: "stored.part.fontWeight",
+  color: "stored.part.color",
+  backgroundColor: "stored.part.backgroundColor",
+  borderColor: "stored.part.borderColor",
+  borderWidth: "stored.part.borderWidth",
+  cornerRadius: "stored.part.cornerRadius",
+  padding: "stored.part.padding",
+  opacity: "stored.part.opacity",
 };
 
 const DROPPED_KEYS: Readonly<Record<DroppedReason, StoredKey>> = {

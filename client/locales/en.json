@@ -161,6 +161,10 @@
     "more": "More",
     "less": "Less"
   },
+  "stylePreview": {
+    "caption": "Preview",
+    "captionWith": "Preview · {{label}}"
+  },
   "picker": {
     "selectDate": "Select a date",
     "selectTime": "Select a time",
@@ -422,7 +426,16 @@
       "max": "max",
       "otherLabel": "otherLabel",
       "summary": "summary",
-      "details": "details"
+      "details": "details",
+      "fontSize": "fontSize",
+      "fontWeight": "fontWeight",
+      "color": "color",
+      "backgroundColor": "backgroundColor",
+      "borderColor": "borderColor",
+      "borderWidth": "borderWidth",
+      "cornerRadius": "cornerRadius",
+      "padding": "padding",
+      "opacity": "opacity"
     },
     "notice": {
       "more": "More changes were made; check the whole form.",

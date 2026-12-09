@@ -6,7 +6,7 @@ The server calls them and stores the result in the timeline row; the client only
 
 | File | Contents | Used by |
 | --- | --- | --- |
-| `slots.ts` | Which properties of a component show a value, read from the catalog schemas (the basic catalog and the plugin's mix-in catalog); a `Question`'s `summary` and `details` and an `OpenChoicePicker`'s `otherLabel` are slots also while absent, so adding or removing one is a text change | server |
+| `slots.ts` | Which properties of a component show a value, read from the catalog schemas (the basic catalog and the plugin's mix-in catalog); a `Question`'s `summary` and `details` and an `OpenChoicePicker`'s `otherLabel` are slots also while absent, so adding or removing one is a text change; a `StylePreview`'s `label` and style values are slots like any other displayed value | server |
 | `view.ts` | A view: the full text of every slot of every drawn component, the layout, list sizes, and the `action` / `@checks` of the drawn components; `rebaseView` moves a view to where its list items are now | server |
 | `diff.ts` | Two views -> pending "last acknowledged → latest" entries, notices, change log; texts are compared in full. Notices are codes and the plugin's own wording in a log line is a token (`../i18n/`); `formatLogEntry` is the English line for the agent | server |
 | `drafts.ts` | User edits against agent data: agent model, conflicts, resolving, edits following their list item | server |

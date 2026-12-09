@@ -8,7 +8,10 @@
  * - a save that did not reach the server is sent again with a growing delay, also while no
  *   row is mounted (a limited number of times, then again when the form is next shown);
  * - requests run one after another, so saves reach the server in the order the edits were
- *   made and a submit follows the saves before it.
+ *   made and a submit follows the saves before it;
+ * - a drag (a Slider) writes every value it passes at once, as `transient` edits: they are
+ *   drawn like any edit but share one entry and are not saved after the usual pause, so the
+ *   whole drag is one edit and one request, sent after the write that ends it.
  *
  * No React, no platform APIs except timers (injectable for tests).
  */
@@ -19,6 +22,12 @@ import type { Message } from "../message";
 import { MAX_UNATTENDED_RETRIES, retryDelayMs, saveOutcome, type SaveState } from "./save-policy";
 
 export const SAVE_DELAY_MS = 700;
+/**
+ * How long a `transient` edit waits for the write that ends its gesture before it is saved
+ * anyway. Only a safety net (a release that never came): a drag ends with a normal edit,
+ * which saves after `SAVE_DELAY_MS`, and an unmount or the background flushes at once.
+ */
+export const DRAG_SAVE_DELAY_MS = 10000;
 
 export interface LocalEdit {
   seq: number;
@@ -28,6 +37,8 @@ export interface LocalEdit {
   base: { value?: JsonValue };
   /** Typed into an `obscured` input: the server never words the value as text (`DraftOp.masked`). */
   masked?: boolean;
+  /** Written while a gesture is still going on (a drag); the next write of the path replaces it. */
+  transient?: boolean;
 }
 
 export interface OutboxSnapshot {
@@ -141,10 +152,21 @@ export class SurfaceOutbox {
     this.publish();
   }
 
-  /** A user edit: shown at once, saved after a short pause in typing. */
-  edit(input: { seq: number; path: string; value: JsonValue; rowModel: JsonValue; applied: number; masked?: boolean }): LocalEdit {
-    const pending = this.live.filter((edit) => edit.seq > input.applied);
-    let base = pending.find((edit) => edit.path === input.path)?.base;
+  /**
+   * A user edit: shown at once, saved after a short pause in typing.
+   *
+   * `transient` marks a value written while a gesture is still going on (a Slider being
+   * dragged). It is drawn at once like any edit, but the gesture stays one edit: the next
+   * write of the same path, transient or not, takes the place of the transient one (same
+   * entry, same `base`), and no save is started until the write that ends the gesture
+   * (only after `DRAG_SAVE_DELAY_MS`, so a gesture that never ends is not lost).
+   */
+  edit(input: { seq: number; path: string; value: JsonValue; rowModel: JsonValue; applied: number; masked?: boolean; transient?: boolean }): LocalEdit {
+    // The gesture's earlier value, when it is still waiting to be sent and nothing was written after it.
+    const last = this.unsent[this.unsent.length - 1];
+    const replaced = last !== undefined && last.transient === true && last.path === input.path ? last : null;
+    const pending = this.live.filter((edit) => edit.seq > input.applied && edit !== replaced);
+    let base = replaced?.base ?? pending.find((edit) => edit.path === input.path)?.base;
     if (!base) {
       try {
         base = { value: getAt(input.rowModel, input.path) };
@@ -152,14 +174,26 @@ export class SurfaceOutbox {
         base = {};
       }
     }
-    const edit: LocalEdit = { seq: input.seq, path: input.path, value: input.value, base, ...(input.masked === true ? { masked: true } : {}) };
+    const masked = input.masked === true || replaced?.masked === true;
+    const edit: LocalEdit = {
+      seq: input.seq,
+      path: input.path,
+      value: input.value,
+      base,
+      ...(masked ? { masked: true } : {}),
+      ...(input.transient === true ? { transient: true } : {}),
+    };
     this.live = [...pending, edit];
+    if (replaced) this.unsent.pop();
     this.unsent.push(edit);
     if (this.saveTimer !== null) this.timers.clear(this.saveTimer);
-    this.saveTimer = this.timers.set(() => {
-      this.saveTimer = null;
-      void this.flush();
-    }, this.saveDelayMs);
+    this.saveTimer = this.timers.set(
+      () => {
+        this.saveTimer = null;
+        void this.flush();
+      },
+      input.transient === true ? DRAG_SAVE_DELAY_MS : this.saveDelayMs,
+    );
     this.publish({ saveState: "pending", error: null });
     return edit;
   }

@@ -113,3 +113,40 @@ export function sliderReadout(raw: unknown, range: SliderRange): SliderReadout {
   if (!Number.isFinite(value)) return { value: null, text: "–", position: 0 };
   return { value, text: typeof raw === "string" ? raw.trim() : String(value), position: ratioOf(value, range) };
 }
+
+/** What one drag has written so far. */
+export interface SliderDrag {
+  /** The value the data model holds at the bound path as far as the drag knows; null when none. */
+  written: number | null;
+  /** The drag has written at least one value, so its release has to commit. */
+  dirty: boolean;
+}
+
+/** A drag starts from the value the data model holds (`current`; null when it holds no number). */
+export function startDrag(current: number | null): SliderDrag {
+  return { written: current !== null && Number.isFinite(current) ? current : null, dirty: false };
+}
+
+/**
+ * The finger is now over the snapped value `next`. Returns the value to write to the data
+ * model, or null when there is nothing to write: the snapped value did not change (most
+ * moves, which are pixels inside one step), or the position gave no finite number.
+ */
+export function dragTo(drag: SliderDrag, next: number | null): number | null {
+  if (next === null || !Number.isFinite(next) || next === drag.written) return null;
+  drag.written = next;
+  drag.dirty = true;
+  return next;
+}
+
+/**
+ * The finger lifted over the snapped value `last` (null when unknown). Returns the value to
+ * commit as the drag's one edit, or null when the drag changed nothing. A drag that wrote
+ * anything is always committed, also when it ended where it started: the commit is what
+ * saves the values written on the way.
+ */
+export function endDrag(drag: SliderDrag, last: number | null): number | null {
+  const value = last !== null && Number.isFinite(last) ? last : drag.written;
+  if (value === null || !Number.isFinite(value)) return null;
+  return drag.dirty || value !== drag.written ? value : null;
+}

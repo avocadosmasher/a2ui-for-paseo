@@ -42,8 +42,11 @@ export interface RenderContextValue {
   /**
    * Writes a user edit at an absolute JSON Pointer. `options.masked` marks an edit typed into
    * an `obscured` input: the server then never words the value as text (`DraftOp.masked`).
+   * `options.transient` marks a value written while a drag is still going on: every component
+   * bound to the path shows it at once, and the whole drag is saved as one edit by the write
+   * that ends it (`LocalEdit.transient` in `../state/outbox.ts`).
    */
-  setValue(path: string, value: JsonValue, options?: { masked?: boolean }): void;
+  setValue(path: string, value: JsonValue, options?: { masked?: boolean; transient?: boolean }): void;
   /** Runs a component's `action` (agent event or local function). */
   triggerAction(component: ComponentDef, scope: FunctionScope): void;
   /** Id of the component whose action is being sent. */

@@ -7,7 +7,7 @@
  * the texts leave out belong in the rejections (`validation/explain.ts`), which cost nothing
  * until something fails.
  */
-import { OPEN_CHOICE_PICKER, PASEO_CATALOG_ID, QUESTION } from "../../shared/a2ui/catalogs";
+import { OPEN_CHOICE_PICKER, PASEO_CATALOG_ID, QUESTION, STYLE_PREVIEW } from "../../shared/a2ui/catalogs";
 import { BASIC_CATALOG_ID, INDEX_FUNCTION } from "../../shared/a2ui/spec";
 import { FUNCTIONS } from "../../shared/functions/registry";
 import { RENDERED_COMPONENTS } from "../../shared/protocol/capabilities";
@@ -116,7 +116,7 @@ export const OPEN_CHOICE_RULE: Record<PromptFormat, string> = {
 };
 
 /**
- * JSON only: the catalog id both mix-in components need, said once and before both rules,
+ * JSON only: the catalog id the mix-in components need, said once and before their rules,
  * so a model that reads only the rule it needs still meets it. Express needs none (its
  * compiler finds the catalog by the component's name). A component fragment shows where the
  * id goes, and the rule says that the surface default stays the basic catalog: told only
@@ -124,7 +124,7 @@ export const OPEN_CHOICE_RULE: Record<PromptFormat, string> = {
  * first calls, 8 of 10 for one model) or as `@catalogId` on `createSurface`, and one model
  * tagged OpenChoicePicker but not Question.
  */
-export const MIX_IN_CATALOG_RULE = `- Tag every ${OPEN_CHOICE_PICKER} and every ${QUESTION}, in updates too: {"id":"q","component":"${QUESTION}","@catalogId":"${PASEO_CATALOG_ID}",...}; createSurface keeps the basic catalogId.`;
+export const MIX_IN_CATALOG_RULE = `- Tag every ${OPEN_CHOICE_PICKER}, ${QUESTION} and ${STYLE_PREVIEW}, in updates too: {"id":"q","component":"${QUESTION}","@catalogId":"${PASEO_CATALOG_ID}",...}; createSurface keeps the basic catalogId.`;
 
 /**
  * The second component of the plugin's catalog, taught as a rule with its properties: when to
@@ -142,6 +142,22 @@ export const QUESTION_RULE: Record<PromptFormat, string> = {
   express: `- For a question that needs explaining use ${QUESTION}(title, child, summary?, details?) instead of a Text before the input: summary is a short explanation, details longer background behind "More", child the input (a label equal to title is not shown again). One ${QUESTION} per input, not per option; explain options in their labels.`,
 };
 
+/**
+ * The third component of the plugin's catalog, taught as a rule with its properties: when to
+ * use it (the user is choosing something that is seen, not read: a size, a colour, an
+ * opacity), that the values are data bound to the path the input writes (so the sample
+ * follows the input on the device, with no call to the agent in between), the one colour
+ * form the catalog takes, and where a ChoicePicker's choice is (its value is an array). One
+ * fragment shows the binding next to a Slider. The ranges are left to the rejections
+ * (`validation/explain.ts`): a literal outside its range is refused with the range, a bound
+ * value is clamped. Express lists the positional order the official compiler uses (a test
+ * compares it). The catalog id is said in `MIX_IN_CATALOG_RULE` (JSON only).
+ */
+export const STYLE_PREVIEW_RULE: Record<PromptFormat, string> = {
+  json: `- To show a size, colour or opacity as the user picks it, wrap a sample in ${STYLE_PREVIEW} (child*:id, label, fontSize, fontWeight, color, backgroundColor, borderColor, borderWidth, cornerRadius, padding, opacity; colours "#RRGGBB") bound to the input's path (ChoicePicker: /path/0): {"id":"pv","component":"${STYLE_PREVIEW}","@catalogId":"${PASEO_CATALOG_ID}","child":"sample","fontSize":{"@path":"/size"}} follows a Slider on /size.`,
+  express: `- To show a size, colour or opacity as the user picks it, wrap a sample in ${STYLE_PREVIEW}(child, label?, fontSize?, fontWeight?, color?, backgroundColor?, borderColor?, borderWidth?, cornerRadius?, padding?, opacity?) with colours "#RRGGBB", bound to the input's path (ChoicePicker: $/path/0): pv = ${STYLE_PREVIEW}(sample, "Heading", fontSize=$/size) follows a Slider on $/size.`,
+};
+
 /** Form-writing rules, the same in both formats but for one: they decide how readable the answer is. */
 function formRules(format: PromptFormat): string {
   return [
@@ -152,6 +168,7 @@ function formRules(format: PromptFormat): string {
     ...(format === "json" ? [MIX_IN_CATALOG_RULE] : []),
     OPEN_CHOICE_RULE[format],
     QUESTION_RULE[format],
+    STYLE_PREVIEW_RULE[format],
     '- An unchecked CheckBox is read as "excluded"; use a ChoicePicker when "undecided" must be possible.',
     // Without a variant a TextField is "shortText": a one-line value, with Return ending the edit.
     '- TextField variant: "longText" for notes and comments, "shortText" for one-line values.',

@@ -9,6 +9,7 @@ import { Pressable, View } from "react-native";
 import { evaluateString } from "../../shared/eval/evaluate";
 import { InsidePressableContext, QuestionTitleContext, RenderContext, useRenderContext } from "../renderer/context";
 import { Node } from "../renderer/Node";
+import { PreviewStyleContext } from "../renderer/preview-style";
 import type { ComponentProps } from "./types";
 
 /** Visible words of the trigger (a Button's Text child), used to name the dialog. */
@@ -54,7 +55,10 @@ export function ModalComponent({ def, scope, depth, a11y }: ComponentProps) {
                 Modal is not on screen there, so labels that repeat its title are drawn. */}
             <InsidePressableContext.Provider value={false}>
               <QuestionTitleContext.Provider value={null}>
-                {typeof def.content === "string" && open ? <Node id={def.content} scope={scope} depth={depth + 1} /> : null}
+                {/* Nor is the sheet inside the box of a StylePreview around the Modal. */}
+                <PreviewStyleContext.Provider value={null}>
+                  {typeof def.content === "string" && open ? <Node id={def.content} scope={scope} depth={depth + 1} /> : null}
+                </PreviewStyleContext.Provider>
               </QuestionTitleContext.Provider>
             </InsidePressableContext.Provider>
           </RenderContext.Provider>

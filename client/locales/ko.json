@@ -161,6 +161,10 @@
     "more": "자세히",
     "less": "접기"
   },
+  "stylePreview": {
+    "caption": "미리보기",
+    "captionWith": "미리보기 · {{label}}"
+  },
   "picker": {
     "selectDate": "날짜 선택",
     "selectTime": "시간 선택",
@@ -422,7 +426,16 @@
       "max": "최댓값",
       "otherLabel": "직접 입력 항목 이름",
       "summary": "요약 설명",
-      "details": "자세한 설명"
+      "details": "자세한 설명",
+      "fontSize": "글자 크기",
+      "fontWeight": "글자 굵기",
+      "color": "색",
+      "backgroundColor": "배경색",
+      "borderColor": "테두리 색",
+      "borderWidth": "테두리 두께",
+      "cornerRadius": "모서리 둥글기",
+      "padding": "안쪽 여백",
+      "opacity": "불투명도"
     },
     "notice": {
       "more": "바뀐 곳이 더 있습니다. 양식 전체를 살펴보세요.",

@@ -2,8 +2,15 @@
  *
  * - Dragging claims the gesture only when the finger moves mostly sideways, so the chat can
  *   still be scrolled by touching a slider; a plain tap on the rail sets the value.
- * - The value is written once, when the finger lifts (or a button is pressed), not on every
- *   move, so a drag is one edit in the draft.
+ * - Two-way binding while dragging (A2UI v1.0: the renderer "immediately updates the value at
+ *   the bound path"): every change of the snapped value is written to the bound path at once,
+ *   so a component bound to the same path follows the drag. Moves inside one step write
+ *   nothing (`dragTo`). These writes are `transient`: the outbox draws them but keeps the drag
+ *   as one entry and starts no save; the release writes the last value as a normal edit
+ *   (`endDrag`), which saves it. So a drag is still one edit in the draft, one request and at
+ *   most one conflict, against the value the form showed before the drag.
+ * - The thumb and the number follow the finger from local state while dragging, so an agent
+ *   update that arrives mid-drag cannot move them; the user's value stays on top of it.
  * - The - / + buttons (44 pt) are the reliable way to adjust it; screen readers get
  *   increment/decrement actions.
  * - The pointer position is `pageX` minus the rail's measured page offset (`pointerX`): on the
@@ -16,7 +23,20 @@ import { evaluate, evaluateString } from "../../shared/eval/evaluate";
 import { toNumber } from "../../shared/eval/coerce";
 import { useRenderContext, useSelectableText } from "../renderer/context";
 import { FONT_BODY, FONT_CAPTION, MIN_TOUCH, leafMargin } from "../renderer/styles";
-import { displayValue, nudge, pointerX, ratioOf, sliderReadout, snap, valueAt, type SliderRange } from "./slider-math";
+import {
+  displayValue,
+  dragTo,
+  endDrag,
+  nudge,
+  pointerX,
+  ratioOf,
+  sliderReadout,
+  snap,
+  startDrag,
+  valueAt,
+  type SliderDrag,
+  type SliderRange,
+} from "./slider-math";
 import { boundPath, CheckMessages, useFailingChecks, useInputName, useShownLabel } from "./shared";
 import type { ComponentProps } from "./types";
 
@@ -47,12 +67,21 @@ export function SliderComponent({ def, scope, a11y }: ComponentProps) {
   const enabled = !locked && path !== null && valid;
 
   const [dragValue, setDragValue] = useState<number | null>(null);
-  // While dragging, the value that a release would write.
+  // While dragging, the value under the finger (already written to the model as a transient edit).
   const shown = dragValue ?? current ?? min;
   const shownText = dragValue !== null ? String(dragValue) : stored.text;
 
   // Gesture handlers must see fresh values; keep them in a ref the (stable) responder reads.
-  const live = useRef({ range, width: 0, left: null as number | null, enabled, path, commit: (_value: number) => {} });
+  const live = useRef({
+    range,
+    width: 0,
+    left: null as number | null,
+    enabled,
+    path,
+    current,
+    commit: (_value: number) => {},
+    write: (_value: number, _transient: boolean) => {},
+  });
   const rail = useRef<View>(null);
   /** Measures the rail's page offset and width, then calls `then` (at once where measuring is not possible). */
   const measureRail = (then?: () => void) => {
@@ -70,11 +99,18 @@ export function SliderComponent({ def, scope, a11y }: ComponentProps) {
   live.current.range = range;
   live.current.enabled = enabled;
   live.current.path = path;
+  live.current.current = current;
+  /** A tap, a button, a screen reader action: one edit, skipped when it changes nothing. */
   live.current.commit = (value: number) => {
     if (!Number.isFinite(value)) return;
     if (live.current.path && value !== current) setValue(live.current.path, value);
   };
-  const dragging = useRef<{ startX: number; last: number | null } | null>(null);
+  /** A drag: `transient` for a value passed on the way, a normal edit for the one it ends on. */
+  live.current.write = (value: number, transient: boolean) => {
+    if (!Number.isFinite(value) || !live.current.path) return;
+    setValue(live.current.path, value, transient ? { transient: true } : undefined);
+  };
+  const dragging = useRef<{ startX: number; last: number | null; drag: SliderDrag } | null>(null);
 
   const responder = useMemo(
     () =>
@@ -93,7 +129,10 @@ export function SliderComponent({ def, scope, a11y }: ComponentProps) {
             return x === null ? null : x - gesture.dx;
           };
           const startX = start();
-          dragging.current = startX === null ? null : { startX, last: valueAt(startX, live.current.width, INSET, live.current.range) };
+          dragging.current =
+            startX === null
+              ? null
+              : { startX, last: valueAt(startX, live.current.width, INSET, live.current.range), drag: startDrag(live.current.current) };
           // The rail may have moved since it was last measured (a side panel opened): measure again.
           measureRail(() => {
             const state = dragging.current;
@@ -105,10 +144,12 @@ export function SliderComponent({ def, scope, a11y }: ComponentProps) {
           const state = dragging.current;
           if (!state) return;
           const next = valueAt(state.startX + gesture.dx, live.current.width, INSET, live.current.range);
-          if (next !== null && next !== state.last) {
-            state.last = next;
-            setDragValue(next);
-          }
+          if (next === null) return;
+          state.last = next;
+          setDragValue(next);
+          // Only a change of the snapped value is written, not every pixel.
+          const write = live.current.enabled ? dragTo(state.drag, next) : null;
+          if (write !== null) live.current.write(write, true);
         },
         onPanResponderRelease: () => finish(),
         onPanResponderTerminate: () => finish(),
@@ -120,7 +161,10 @@ export function SliderComponent({ def, scope, a11y }: ComponentProps) {
     const state = dragging.current;
     dragging.current = null;
     setDragValue(null);
-    if (state && state.last !== null && live.current.enabled) live.current.commit(state.last);
+    if (!state || !live.current.enabled) return;
+    // The drag's one edit: it takes the place of the transient values and starts the save.
+    const value = endDrag(state.drag, state.last);
+    if (value !== null) live.current.write(value, false);
   }
 
   const onLayout = (event: LayoutChangeEvent) => {

@@ -5,7 +5,7 @@
  * `PASEO_RENDERERS` and to `PASEO_COMPONENTS` in `shared/a2ui/catalogs.ts`. Types without an
  * entry render a visible placeholder.
  */
-import { OPEN_CHOICE_PICKER, PASEO_CATALOG_ID, QUESTION } from "../../shared/a2ui/catalogs";
+import { OPEN_CHOICE_PICKER, PASEO_CATALOG_ID, QUESTION, STYLE_PREVIEW } from "../../shared/a2ui/catalogs";
 import { BASIC_CATALOG_ID } from "../../shared/a2ui/spec";
 import { AudioPlayerComponent } from "./AudioPlayer";
 import { ButtonComponent } from "./Button";
@@ -24,6 +24,7 @@ import { OpenChoicePickerComponent } from "./OpenChoicePicker";
 import { QuestionComponent } from "./Question";
 import { RowComponent } from "./Row";
 import { SliderComponent } from "./Slider";
+import { StylePreviewComponent } from "./StylePreview";
 import { TabsComponent } from "./Tabs";
 import { TextComponent } from "./Text";
 import { TextFieldComponent } from "./TextField";
@@ -56,7 +57,7 @@ const RENDERERS: Record<string, ComponentRenderer> = {
 };
 
 /** The mix-in catalog (`shared/a2ui/schemas/paseo_catalog.json`). */
-const PASEO_RENDERERS: Record<string, ComponentRenderer> = { [OPEN_CHOICE_PICKER]: OpenChoicePickerComponent, [QUESTION]: QuestionComponent };
+const PASEO_RENDERERS: Record<string, ComponentRenderer> = { [OPEN_CHOICE_PICKER]: OpenChoicePickerComponent, [QUESTION]: QuestionComponent, [STYLE_PREVIEW]: StylePreviewComponent };
 
 const RENDERERS_BY_CATALOG: Record<string, Record<string, ComponentRenderer>> = {
   [BASIC_CATALOG_ID]: RENDERERS,

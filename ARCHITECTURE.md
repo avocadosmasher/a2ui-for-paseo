@@ -187,7 +187,7 @@ without edits. Express signatures follow the official positional order (a test c
 `@a2ui/agent`'s prompt generator); `weight` and `checks` are left out and checks are taught as
 trailing `?fn(...)` arguments. Both texts carry the same form-writing rules and one equivalent
 example (a test checks that they are valid and produce the same answer summary). Tests cap the
-sizes: JSON < 5453 (5445 characters now), Express < 4969 (4962 now); the hint is 491 characters
+sizes: JSON 5891 characters, Express 5336 (5445 and 4962 before `StylePreview`); the hint is 491 characters
 (JSON) and 493 (Express), 626 and 628 for a sub-agent.
 
 Decisions recorded here:
@@ -236,6 +236,10 @@ Decisions recorded here:
   and 4896 to 5445 (+157) and 4962 (+66) characters. What the texts leave out (`checks` without
   the "@", checks on a Question, `reopen` inside `messages`) is said by the rejections (see
   "Validation").
+- **`StylePreview` is taught as one rule with its properties** (`STYLE_PREVIEW_RULE`; 437
+  characters in JSON, 373 in Express). The catalog line names it with the other two (189 -> 197
+  characters), so the descriptions grew from 5445 and 4962 to 5891 (+446) and 5336 (+374). See
+  "StylePreview". Not measured with models yet.
 - **ChoicePicker option values are short ids, labels are display text.** The answer summary shows
   labels, the action JSON and the data model hold ids. Ids stay stable when wording or language
   changes, are what the agent writes back in later `updateDataModel` calls, and never collide when
@@ -426,7 +430,8 @@ A URL the device requests by itself can carry data out of the form without a sub
 - `Text` passes its content through `toMarkdownSubset` before Paseo's `Markdown`: images and links
   become their text, other brackets and `<` before a tag are escaped (catalog: "simple Markdown
   ... without HTML, images, or links"; official cases `conformance/adapter/markdown_subset.yaml`).
-  A `Question`'s summary and details take the same path.
+  A `Question`'s summary and details take the same path. A `Text` inside a `StylePreview`
+  that sets a text value is drawn plain, marks removed (see "StylePreview").
 
 ## Deliberate differences from the spec and the reference
 
@@ -435,14 +440,13 @@ reference implementation (`web_core`) third. Where this renderer differs, it is 
 
 | Topic | This renderer | Why |
 | --- | --- | --- |
-| Catalogs | Two fixed catalogs: the basic catalog and the plugin's own mix-in catalog with two components (see "Catalogs and the plugin's own components"). A `catalogId` / `@catalogId` that names any other one is `Catalog not found`; no inline catalogs. | A plugin cannot receive component code from an agent. `createSurface.catalogId` is optional as in the spec; a surface without it has no default catalog, so its components need `@catalogId` and its calls `catalogId` (official cases: no fallback even with a single catalog). |
+| Catalogs | Two fixed catalogs: the basic catalog and the plugin's own mix-in catalog with three components (see "Catalogs and the plugin's own components"). A `catalogId` / `@catalogId` that names any other one is `Catalog not found`; no inline catalogs. | A plugin cannot receive component code from an agent. `createSurface.catalogId` is optional as in the spec; a surface without it has no default catalog, so its components need `@catalogId` and its calls `catalogId` (official cases: no fallback even with a single catalog). |
 | Validation unit | Each tool call is validated as a whole against the surfaces it leaves behind (always "strict"; no permissive buffering, no per-call `validationConfig`). | The tool call is the unit that is drawn and the only point where the agent can be told what is wrong. `createSurface` without components is accepted (spec: components may follow) with a note in the tool result; a surface that has components needs `root`, and no dangling references. |
 | Unreachable components | Only components sent in the current call must be reachable from `root`. | The reference in strict mode also rejects a component that an update disconnects; A2UI has no message to delete a component, so a form could never drop a field. |
 | Function-call messages | `callRendererFunction` and `agentFunctionResponse` are rejected by name; a call to a function the renderer lacks is an error, not a `callAgentFunction`. | The tool returns at once and the answer travels as a prompt; there is no channel for a response message. |
 | Errors to the agent | Tool result text (issues with paths, or warnings), not spec `error` envelopes. | Same reason; the codes (`INTEGRITY_ERROR`, `CATALOG_NOT_FOUND`, `EXCESSIVE_REPETITION`, ...) appear in the text. |
 | Video, AudioPlayer | A card that opens the media externally. | The client bundle cannot import a media player. |
 | DateTimeInput | Own picker built from primitives. | Same: no native picker module can be imported. |
-| Slider write timing | The value is written once, when the finger lifts (or a - / + button is pressed), not while dragging. The spec says the renderer "immediately updates the value at the bound `path`", and the basic catalog guide says "updating the numeric `value` path as the user drags the slider". | A drag was meant to be one edit in the draft and in change tracking. The value an action carries is the same, but a component bound to the same path does not follow the drag. To be changed to write while dragging in the next version. |
 | TextField `shortText` | A wrapping input whose value is one line (Return ends the edit, a pasted line break becomes a space). The guide says "standard single-line input field". | A one-line box hides most of a long answer; the value the agent receives is the same. See "Text fields and the large editor". |
 | Number, currency, date text | Always en-US, computed without `Intl`, in every app language. | Hermes ships a partial `Intl`; pinning the locale gives the same text on the daemon and on every device, which change tracking compares. Only the plugin's own UI follows the app's language (see "Languages"). |
 | `formatCurrency` default decimals | ISO 4217 minor units (KRW, JPY: 0; BHD: 3). The reference uses 2 for every currency. | Catalog: "Defaults to 0 or 2 depending on locale"; guide: platform currency formatting. |
@@ -463,8 +467,8 @@ The same decisions for functions are pinned by `test/review/functions-vs-referen
 
 The renderer supports two catalogs (`SUPPORTED_CATALOG_IDS` in `shared/protocol/capabilities.ts`):
 the A2UI v1.0 basic catalog and a small mix-in catalog of its own,
-`urn:a2ui-for-paseo:catalog:v1` (`shared/a2ui/schemas/paseo_catalog.json`), with two components,
-`OpenChoicePicker` and `Question` (see "Question" below). There is no capability handshake with
+`urn:a2ui-for-paseo:catalog:v1` (`shared/a2ui/schemas/paseo_catalog.json`), with three components,
+`OpenChoicePicker`, `Question` and `StylePreview` (see "Question" and "StylePreview" below). There is no capability handshake with
 the agent; the tool description is how it learns the second catalog.
 
 **Why a component of its own.** A choice with an "Other (type your own)" answer needs, in the
@@ -712,6 +716,149 @@ behaviour (an optional property that appears is not a value change).
 Limits: the fold and the summary's length are drawn and measured on the device and verified by
 hand (a narrow phone, a long Korean summary, Markdown in the summary); a Markdown summary or detail
 uses the host's text colour; the open state does not survive a scroll that unmounts the row.
+
+### StylePreview
+
+**Why.** "How faint should the divider be", "how large the heading", "which accent colour" are
+questions about something that is seen. A Slider or ChoicePicker alone gives a number or a name;
+the user would have to submit, let the agent redraw, and look. `StylePreview` draws a sample
+with style values that are data: bound to the path the input writes, the sample follows the
+input on the device, with no call to the agent in between (the Slider writes while it is
+dragged: "A Slider drag is one edit" under "Agent updates on a form in use").
+
+**Properties** (in this order, which is also the Express positional order): `child`
+(`ComponentId`, required: the sample, from either catalog), `label` (`DynamicString`: the
+caption), then nine optional style values, each a literal, a binding or a call, and `weight`.
+
+| Property | Type | Literal accepted | Bound value | Applies to |
+| --- | --- | --- | --- | --- |
+| `fontSize` | `DynamicNumber` | 8 to 48 | clamped to 8..48 | `Text` inside |
+| `fontWeight` | `DynamicString` | `regular`, `medium`, `bold` | one of the three, else ignored | `Text` inside |
+| `color` | `DynamicString` | `#RGB`, `#RRGGBB` | the same, else ignored | `Text`, `Icon`, `Divider` lines inside |
+| `backgroundColor` | `DynamicString` | `#RGB`, `#RRGGBB` | the same, else ignored | the box |
+| `borderColor` | `DynamicString` | `#RGB`, `#RRGGBB` | the same, else ignored | the box |
+| `borderWidth` | `DynamicNumber` | 0 to 8 | clamped to 0..8 | the box |
+| `cornerRadius` | `DynamicNumber` | 0 to 32 | clamped to 0..32 | the box |
+| `padding` | `DynamicNumber` | 0 to 32 | clamped to 0..32 | the box |
+| `opacity` | `DynamicNumber` | 0 to 1 | clamped to 0..1 | the box and everything in it |
+
+```json
+{"id":"pv","component":"StylePreview","@catalogId":"urn:a2ui-for-paseo:catalog:v1","child":"sample","label":"Heading","fontSize":{"@path":"/size"},"color":{"@path":"/tone/0"}},
+{"id":"sample","component":"Text","text":"Release notes"},
+{"id":"size","component":"Slider","label":"Heading size","min":12,"max":40,"value":{"@path":"/size"}}
+```
+
+In Express: `pv = StylePreview(sample, "Heading", fontSize=$/size, color=$/tone/0)`. A
+ChoicePicker binds a string array, so its choice is read at `/tone/0`; nothing chosen is a
+missing value. The foreground colour is named `color` and not `textColor` because it also
+reaches icons and divider lines (the spec's own catalog template gives its Text a `color`).
+
+**Conformance.** Checked against the spec text, as for `Question`:
+
+- *Structure.* One flat `type: "object"` under `components`, `component: {const}` required,
+  no root combinator, no `ComponentCommon`, listed in `anyComponent`; `child` is
+  `common_types.json#/$defs/ComponentId`; every other property is a `$ref` to
+  `DynamicString` or `DynamicNumber` (allowed external targets). `id`, `@catalogId`,
+  `@accessibility` and `@metadata` are not declared again. The catalog still validates against
+  the official `catalog_definition.json` (`test/style-preview.test.ts`), and the official
+  Express compiler and prompt generator read it (`test/express-vendor.test.ts`).
+- *Limits next to a `$ref`.* A style property is `{"$ref": ".../DynamicString", "pattern": ...}`
+  or `{"$ref": ".../DynamicNumber", "minimum": ..., "maximum": ...}`. In JSON Schema 2020-12
+  keywords next to `$ref` apply together with it, `pattern` constrains strings only and a range
+  numbers only, so the limit holds for a literal while a binding or a call (objects) passes. Any
+  validator that follows the catalog therefore refuses `"color":"red"` and `"fontSize":100`
+  without knowing this renderer. What a binding resolves to is not the schema's business; the
+  renderer clamps or ignores it.
+- *Style in a catalog.* The spec removed `theme` from the envelope in v1.0 and leaves a
+  component's own properties to its catalog; its catalog template styles a Text with `color`.
+  Nothing here is a theme: the values style one box.
+- *Data, not markup.* No property takes CSS text, a style object, a class name or markup
+  (a test checks the schema for it). The renderer never passes a value through: a colour is
+  rebuilt from its hex digits, a number is a finite number inside its range, a weight is one of
+  three constants (`style-preview-logic.ts`). `style`, `css` and other unknown names are
+  rejected with the list of properties; common other spellings (`textColor`, `borderRadius`,
+  `background`) name the property that is meant.
+
+**Validation** (`explain.ts`, `test/style-preview.test.ts`). `shallow` replaces a leaf common
+type by `{}`, so the limits next to the `$ref` are checked by `checkLiteralLimits`, generic for
+any catalog property written that way: `"red" is not a colour: use "#RGB" or "#RRGGBB" (e.g.
+"#3366cc"), or a {"@path": "/pointer"} binding`; `100 is outside the range 8 to 48`; `must be
+one of "regular", "medium", "bold", or a {"@path": "/pointer"} binding`. The tree helpers know
+the child (`PASEO_CHILD_REFERENCE_PROPERTIES`), so dangling ids, cycles, reachability, depth,
+the expansion count and the render walk treat it like Card's and Question's; the missing-tag
+messages are the mix-in's (they now name three components).
+
+**Drawing** (`StylePreview.tsx`, decisions in `style-preview-logic.ts`). Three boxes, outside in:
+
+1. a caption, "Preview" or "Preview · <label>" ("미리보기"), small and muted, over a dashed frame
+   in the theme's border colour. They mark the content as a sample and are never styled by the
+   agent's values;
+2. the styled box: fill, border, corner radius, padding, opacity;
+3. the child, drawn by `Node` like any child. Inputs inside work as anywhere (the intended
+   content is display components).
+
+The text values travel through `PreviewStyleContext` (`client/renderer/preview-style.ts`), a
+context of its own: `ContentColorContext` means "inside a button" (no margin, bold, not
+selectable). `Text` reads size, weight and colour, `Icon` and `Divider` the colour. A
+button's own colour wins inside the button; a nested preview hands on what it does not set; a
+Modal's sheet resets the context, since the sheet is not inside the box. Nothing outside the
+frame reads it, so the rest of the form keeps Paseo's theme.
+
+What the values do **not** reach, by decision or by limit of the host:
+
+- *Markdown.* Paseo's `Markdown` takes one string and draws it in the host's sizes and colours;
+  there is no style input. Inside a preview that sets a text value, a `Text` is therefore
+  drawn as plain text in that style, Markdown marks removed (`stripMarkdown`, as in a button or
+  a caption): bold, lists, headings and code lose their formatting there. A preview that sets
+  only box values leaves `Text` as it is, Markdown included; opacity and the box apply to
+  Markdown too, since they belong to the view around it.
+- *Other text.* Labels and values of inputs, a Button's own styling, a Question's title and
+  explanations, and placeholders keep the theme. Only `Text`, `Icon` (colour, not size) and
+  `Divider` (colour; it stays one point thick) follow.
+- *Not offered.* Line thickness other than the box's border, line height, letter spacing, font
+  family, gradients, shadows, colours with alpha (use `opacity`), per-side padding or radius.
+
+**Fallbacks** (`resolvePreviewStyle`). Each value stands on its own: missing, of the wrong type,
+not finite, or a string that is not a colour falls back to the theme (theme text, no fill, no
+border, no padding, opaque) and leaves the others as they are; nothing throws. A bound number
+may be a plain decimal string (`"20"`, what a ChoicePicker writes). A border colour without a
+width is drawn one point wide, a width without a colour in the theme's border colour. Nothing
+corrects contrast: white text on a white fill is what was chosen and is shown as such. With
+opacity 0 the caption and the dashed frame are still drawn, so the sample reads as "nothing",
+not as a gap in the form. A binding or call that fails is marked by `Node` like on any component.
+
+**Layout.** The preview sets no width: it stretches in a Column and shrinks with its cell in a
+Row (`minWidth: 0`, `maxWidth: "100%"`); both boxes clip (`overflow: "hidden"`), text wraps, and
+the ranges cap what a value can do (48-point text, 32 points of padding on each side of a phone
+row). The outer margin is the leaf margin, smaller on `layout.compact`; the values themselves
+are not scaled down on a phone, a preview should show the value that was chosen.
+
+**Accessibility.** The caption is text and is read; `@accessibility` label and description go on
+the outer view as on a Card. The style values are not announced.
+
+**Security and privacy.** No property is a URL and nothing is fetched, so the component adds no
+way for data to leave the form: a style value that reads what the user typed changes pixels on
+that device only. The media check still looks inside (an Image in a preview whose URL reads an
+input is refused as anywhere). Values that are not well-formed never reach the platform's style
+system.
+
+**What the agent receives.** Nothing of its own: the preview is not an input and adds no line to
+the answer; the inputs it follows are listed as always, and an input inside it as anywhere.
+
+**Change tracking.** `label` and the nine style values are display slots read from the catalog
+(`slots.ts`), so an agent change is highlighted and acknowledged like any value: `Heading
+(opacity): 0.5 → 0.8` (the part is the property name in English, translated in Korean). The
+user's own edit of the path a value follows is not a change of the preview. The preview is in
+`ALWAYS_FRAMED` (`frame-policy.ts`): it holds a child and tracked values of its own, so its
+review frame is always there and a change shown or acknowledged does not remount the sample.
+
+**Prompt.** `STYLE_PREVIEW_RULE`: when to use it, the properties, the colour form, where a
+ChoicePicker's choice is, and one fragment bound next to a Slider (437 characters in JSON, 373
+in Express). The ranges are left to the rejections.
+
+Limits: how the sample looks (the dashed frame on Android, a 48-point Korean line, a preview in a
+Row on a narrow phone, the sample following a drag) is verified by hand on a device, like the
+rest of the UI; Markdown and input labels do not follow the text values (above).
 
 ## Agent updates on a form in use
 
@@ -978,13 +1125,31 @@ did not store (`locked`, `not_found`, `invalid`, `too_large`) leave the screen w
 message, edits it stored with a refused submit (`stale`, `review`, `checks`,
 `send_failed`) stay until the row shows them.
 
+*A Slider drag is one edit.* The Slider writes to its bound path while the user drags, as the
+spec requires ("immediately updates the value at the bound `path`"): each change of the
+snapped value, not each pixel (`dragTo` in `client/components/slider-math.ts`), so a `Text`
+or any other component bound to the same path follows the drag. These writes are
+`setValue(path, value, { transient: true })`. The outbox draws a transient edit like any
+other, but the next write of the same path takes its place (one entry with the `base` of the
+first, the value the form showed before the drag), and it starts no save: only a safety
+delay (`DRAG_SAVE_DELAY_MS`, 10 s) is armed, which also puts off a save still waiting for
+an edit typed just before. The release writes the last value as a normal edit (`endDrag`;
+also when the drag ended where it began), which replaces the transient entry and saves after
+the usual pause. The daemon therefore gets one `save_draft` per drag, with one operation,
+and makes at most one draft or conflict from it; an agent update that arrives mid-drag is
+compared with the value before the drag, and the thumb, drawn from the Slider's own state
+while dragging, does not move. An unmount or the background flushes a drag in progress like
+any unsaved edit. The data model is one value in the render context, so each written value
+re-renders the form as a keystroke in a `TextField` does; moves inside one step render
+nothing.
+
 **Component contract.** Review is drawn by `Node` for every component type; component
 files contain no code for it. It holds as long as a renderer (1) draws children through
 `Node` / `renderChildList` with the scope it was given, (2) writes user input to the path
 its `value` property is bound to, and (3) does not fire an `action.event` while `locked`
 is true (`Node` sets `locked` for such a component while review is pending). An input, and a
 container that shows tracked text of its own (`ALWAYS_FRAMED` in `frame-policy.ts`: Question,
-Tabs; a test derives the list from the catalogs), is always inside its `ReviewFrame`, so a
+StylePreview, Tabs; a test derives the list from the catalogs), is always inside its `ReviewFrame`, so a
 change shown or acknowledged never remounts it with what it holds; other components get the
 frame only while it shows something.
 

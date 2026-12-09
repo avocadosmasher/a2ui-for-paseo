@@ -73,7 +73,8 @@ export function preloadExpressCompiler(): void {
 }
 
 /**
- * Whether a program names a component of the mix-in catalog (`OpenChoicePicker(...)`).
+ * Whether a program names a component of the mix-in catalog (`OpenChoicePicker(...)`,
+ * `Question(...)`, `StylePreview(...)`).
  * Only such a program is compiled with both catalogs; every other one goes through the
  * one-catalog compiler and compiles to exactly what it always did.
  */

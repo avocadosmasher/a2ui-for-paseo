@@ -44,8 +44,11 @@ export type { SaveState } from "./save-policy";
 export interface SurfaceSession {
   dataModel: JsonValue;
   locked: boolean;
-  /** `options.masked`: the value is typed into an `obscured` input; the server never words it as text. */
-  setValue(path: string, value: JsonValue, options?: { masked?: boolean }): void;
+  /**
+   * `options.masked`: the value is typed into an `obscured` input; the server never words it as text.
+   * `options.transient`: a value passed during a drag; drawn at once, saved with the write that ends the drag.
+   */
+  setValue(path: string, value: JsonValue, options?: { masked?: boolean; transient?: boolean }): void;
   submit(input: { componentId: string; scopePath: string; indexStack: number[] }): Promise<void>;
   unlock(): Promise<void>;
   /** "I have seen the changes" for the revision on screen. */
@@ -141,7 +144,7 @@ export function useSurfaceSession(agentId: string, row: SurfaceRow): SurfaceSess
   const review = useMemo(() => reviewInfoOf(row), [row.pending, row.drafts, row.notices, row.conflictInfo, row.dataModel]);
 
   const setValue = useCallback(
-    (path: string, value: JsonValue, options?: { masked?: boolean }) => {
+    (path: string, value: JsonValue, options?: { masked?: boolean; transient?: boolean }) => {
       box.edit({
         seq: nextSeq(),
         path,
@@ -149,6 +152,7 @@ export function useSurfaceSession(agentId: string, row: SurfaceRow): SurfaceSess
         rowModel: latestRow.current.dataModel as JsonValue,
         applied: appliedRef.current,
         ...(options?.masked === true ? { masked: true } : {}),
+        ...(options?.transient === true ? { transient: true } : {}),
       });
       setTouched((current) => (current.has(path) ? current : new Set([...current, path])));
       setError(null);
