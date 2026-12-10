@@ -392,9 +392,9 @@
     "resetAction": "재설정",
     "timePickerTitle": "시간 선택",
     "timePicker": "방식",
-    "timePickerHint": "날짜·시간 선택 창에서 시간을 고르는 방식입니다. − / + 버튼 또는 휠로 고르며, 둘 다 직접 입력으로 바꿀 수 있습니다. 바로 적용되고 모든 기기에 똑같이 쓰입니다. 에이전트가 보내고 받는 내용은 바뀌지 않습니다.",
-    "timePickerSteppers": "스테퍼 (− / +)",
-    "timePickerWheels": "휠"
+    "timePickerHint": "날짜·시간 선택 창에서 시간을 고르는 방식입니다. − / + 버튼 또는 위아래로 돌리는 바퀴로 고르며, 둘 다 직접 입력으로 바꿀 수 있습니다. 바로 적용되고 모든 기기에 똑같이 쓰입니다. 에이전트가 보내고 받는 내용은 바뀌지 않습니다.",
+    "timePickerSteppers": "− / + 버튼",
+    "timePickerWheels": "바퀴"
   },
   "stored": {
     "token": {

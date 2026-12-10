@@ -50,7 +50,7 @@ A2UI lets a renderer add its own catalog and choose how it presents a form. This
 
 ## Settings
 
-Settings > Plugins > A2UI for Paseo has two settings, stored on the daemon and shared by every app. A change applies to agents started afterwards.
+Settings > Plugins > A2UI for Paseo has three settings, stored on the daemon and shared by every app. A change to the first two applies to agents started afterwards.
 
 - "Agents started by another agent": "No form tool (recommended for orchestration)" (default) or "Form tool, asked to use it only when told to".
 - "Format taught to agents": A2UI JSON (default) or A2UI Express. The tool accepts both, and forms are always stored as A2UI JSON.
