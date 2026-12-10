@@ -78,8 +78,8 @@ export interface RenderContextValue {
    */
   inlineConflicts: InlineConflictRegistry;
   /**
-   * Opens the form's large text editor on one drawn `shortText`/`longText` field (also on a
-   * locked form, read-only). The form's row owns the editor; see `../state/useFieldEditor.ts`.
+   * Opens the form's large text editor on one drawn `shortText`/`longText` field, or, with
+   * `kind: "other"`, on the free-text row of an `OpenChoicePicker` (also on a locked form, read-only). The form's row owns the editor; see `../state/useFieldEditor.ts`.
    */
   openEditor(target: EditorTarget): void;
 }

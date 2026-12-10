@@ -9,13 +9,14 @@
  * Nothing here changes what is stored or validated: a TextField still writes a string to
  * the path its `value` is bound to, and `@checks` are evaluated as before.
  */
+import { OPEN_CHOICE_PICKER } from "../../shared/a2ui/catalogs";
 import { getCallArgs, getCallName, isFunctionCall } from "../../shared/a2ui/dynamic";
 import { BASIC_CATALOG_ID } from "../../shared/a2ui/spec";
 import type { ComponentDef } from "../../shared/a2ui/types";
 import { boundDataPath } from "../../shared/changes/display";
 import { inputLabel } from "../../shared/changes/labels";
 import { identityOf } from "../../shared/changes/rebase";
-import { createScope, evaluateString } from "../../shared/eval/evaluate";
+import { createScope, evaluateString, evaluateStringList } from "../../shared/eval/evaluate";
 import type { FunctionRegistry, FunctionScope } from "../../shared/functions/types";
 import { lengthOf } from "../../shared/functions/validators";
 import { makeLabel, type Label } from "../../shared/i18n/text";
@@ -23,6 +24,7 @@ import type { JsonValue } from "../../shared/model/json";
 import { isJsonObject } from "../../shared/model/json";
 import { getAt } from "../../shared/model/pointer";
 import { msg, type Message, type MessageKey } from "../message";
+import { optionValuesOf, otherTextOf } from "./open-choice-logic";
 
 // ---------------------------------------------------------------------------------------
 // Variants
@@ -207,9 +209,13 @@ function recent(sent: EditorEcho["sent"], now: number): EditorEcho["sent"] {
   return sent.filter((entry) => now - entry.at <= ECHO_WINDOW_MS);
 }
 
-/** The user edited: `stored` is what was written to the model and what the input now shows. */
-export function noteEditorEdit(echo: EditorEcho, stored: string, now: number): EditorEcho {
-  return { shown: stored, seen: echo.seen, sent: [...recent(echo.sent, now), { text: stored, at: now }] };
+/**
+ * The user edited: `stored` is what was written to the model and what the input now shows.
+ * `echoed` is what the model will read back when that differs (the free-text row of an
+ * `OpenChoicePicker` holds no blank text: `echoedOtherText`).
+ */
+export function noteEditorEdit(echo: EditorEcho, stored: string, now: number, echoed: string = stored): EditorEcho {
+  return { shown: stored, seen: echo.seen, sent: [...recent(echo.sent, now), { text: echoed, at: now }] };
 }
 
 /**
@@ -298,6 +304,11 @@ export interface EditorTarget {
   componentId: string;
   scopePath: string;
   indexStack: readonly number[];
+  /**
+   * What the editor edits: the field's own text (a `TextField`, the default), or `"other"`, the
+   * text typed into the free-text row of an `OpenChoicePicker` (one element of its array).
+   */
+  kind?: "other";
 }
 
 /**
@@ -342,6 +353,21 @@ export interface FieldSnapshot {
   singleLine: boolean;
   /** Row revision (increments on every agent update). */
   revision: number;
+  /**
+   * Set when the text is the typed answer of an `OpenChoicePicker` (`EditorTarget.kind`
+   * `"other"`) and not a value of its own: what the editor needs to write it back into the array.
+   */
+  other?: OtherInfo;
+}
+
+/** The picker whose free-text row an editor edits. */
+export interface OtherInfo {
+  /** The row's own label as the agent wrote it; "" when it has none (the app then says "Other"). */
+  label: string;
+  /** The option values: an element of the array that equals none of them is the typed text. */
+  optionValues: string[];
+  /** `mutuallyExclusive`: the array holds one element. */
+  single: boolean;
 }
 
 /** Everything the editor needs to draw a field that is on the form. */
@@ -353,8 +379,9 @@ export interface FieldInfo {
 
 /**
  * The field `target` names, or null when the form no longer draws it: the component is
- * gone or disconnected, it is no longer a `shortText`/`longText` TextField, or its list
- * item does not exist any more. The names come from the walk the change log uses.
+ * gone or disconnected, it is no longer a `shortText`/`longText` TextField (or, for the
+ * `"other"` kind, an `OpenChoicePicker`), or its list item does not exist any more. The names
+ * come from the walk the change log uses.
  */
 export function fieldInfoOf(
   components: Record<string, ComponentDef>,
@@ -364,26 +391,36 @@ export function fieldInfoOf(
   revision: number,
 ): FieldInfo | null {
   const def = components[target.componentId];
-  if (!def || def.component !== "TextField") return null;
+  if (!def) return null;
+  const other = target.kind === "other";
+  if (other ? def.component !== OPEN_CHOICE_PICKER : def.component !== "TextField") return null;
   const variant = variantOf(def.variant);
-  if (!isGrowing(variant)) return null;
+  if (!other && !isGrowing(variant)) return null;
   const name = inputLabel(components, dataModel, functions, target.componentId, target.scopePath);
   if (name === null) return null;
   const scope = createScope(dataModel, functions, { scopePath: target.scopePath, indexStack: [...target.indexStack] });
-  return {
-    def,
-    scope,
-    snapshot: {
-      path: boundDataPath(def.value, target.scopePath),
-      identity: fieldIdentity(dataModel, target.scopePath, name.prefix),
-      text: evaluateString(def.value, scope).value,
-      prefix: name.prefix,
-      prefixLabel: makeLabel(name.prefixParts),
-      label: name.label,
-      singleLine: variant === "shortText",
-      revision,
-    },
+  const snapshot: FieldSnapshot = {
+    path: boundDataPath(def.value, target.scopePath),
+    identity: fieldIdentity(dataModel, target.scopePath, name.prefix),
+    text: evaluateString(def.value, scope).value,
+    prefix: name.prefix,
+    prefixLabel: makeLabel(name.prefixParts),
+    label: name.label,
+    singleLine: variant === "shortText",
+    revision,
   };
+  if (other) {
+    // The row's box is one line, and its text is the one element of the array that is no option.
+    const optionValues = optionValuesOf(def.options);
+    snapshot.text = otherTextOf(evaluateStringList(def.value, scope).value, optionValues);
+    snapshot.singleLine = true;
+    snapshot.other = {
+      label: def.otherLabel !== undefined ? evaluateString(def.otherLabel, scope).value : "",
+      optionValues,
+      single: def.variant !== "multipleSelection",
+    };
+  }
+  return { def, scope, snapshot };
 }
 
 /**
@@ -403,8 +440,14 @@ export function openEditorSession(field: FieldSnapshot | null): EditorSession {
   return { ...field, detached: null };
 }
 
+function sameOther(a: OtherInfo | undefined, b: OtherInfo | undefined): boolean {
+  if (a === undefined || b === undefined) return a === b;
+  return a.label === b.label && a.single === b.single && a.optionValues.length === b.optionValues.length && a.optionValues.every((value, index) => value === b.optionValues[index]);
+}
+
 function sameSnapshot(a: FieldSnapshot, b: FieldSnapshot): boolean {
   return (
+    sameOther(a.other, b.other) &&
     a.path === b.path &&
     a.identity === b.identity &&
     a.text === b.text &&
@@ -467,10 +510,16 @@ export interface EditorTitle {
   /** The field's name; null when it has none and the app's word for "text" is used. */
   name: string | null;
   readOnly: boolean;
+  /**
+   * Only for the free-text row of an `OpenChoicePicker`: the row's own label as the agent wrote
+   * it ("" for none, the app then says "Other"); the title is the name and this together.
+   */
+  other?: string;
 }
 
-export function editorTitle(session: Pick<EditorSession, "label">, editable: boolean): EditorTitle {
-  return { name: session.label || null, readOnly: !editable };
+export function editorTitle(session: Pick<EditorSession, "label" | "other">, editable: boolean): EditorTitle {
+  const title: EditorTitle = { name: session.label || null, readOnly: !editable };
+  return session.other ? { ...title, other: session.other.label } : title;
 }
 
 /**

@@ -4,7 +4,11 @@
  *
  * It is drawn once per form by `SurfaceView`, not by the field, so it stays open when the
  * agent changes the form underneath it and can say what happened. Every edit is written
- * with the same `setValue` as the inline field, so it takes the normal save path.
+ * with the same `setValue` as the inline field, so it takes the normal save path. It also
+ * edits the free-text row of an `OpenChoicePicker` (`session.other`): the text is then one
+ * element of the field's array, and every text typed is handed to the drawn picker, which
+ * takes it as if typed into its own box (`../state/other-editor-bridge.ts`), or, with no row
+ * drawn, written into the array here (`writeOtherText`).
  *
  * The input is uncontrolled. The host draws a sheet's content through a portal, one step
  * behind the form, so a controlled input would be handed stale text while the user types
@@ -25,10 +29,11 @@ import { CHECKS_KEY } from "../../shared/a2ui/spec";
 import { displayText } from "../../shared/changes/display";
 import { matchesHash } from "../../shared/changes/hash";
 import { nodeKey } from "../../shared/changes/keys";
-import { evaluateSafe, evaluateString } from "../../shared/eval/evaluate";
+import { evaluateSafe, evaluateString, evaluateStringList } from "../../shared/eval/evaluate";
 import { renderLabel, renderShown } from "../../shared/i18n/render";
 import { LABEL_SEPARATOR, type Shown } from "../../shared/i18n/text";
 import { shownChecks } from "../components/check-text";
+import { echoedOtherText, otherEditorName, otherRowLabel, writeOtherText } from "../components/open-choice-logic";
 import { FieldFooter, SafeIcon } from "../components/shared";
 import {
   counterOf,
@@ -46,6 +51,7 @@ import {
   type EditorView,
   type FieldInfo,
 } from "../components/text-field-logic";
+import { otherEditorBridge } from "../state/other-editor-bridge";
 import type { FieldEditorState } from "../state/useFieldEditor";
 import { RenderContext, useRenderContext, type RenderContextValue } from "./context";
 import { ChoiceButton } from "./ReviewFrame";
@@ -78,15 +84,21 @@ function useKeyboardHeight(): number {
 }
 
 function EditorBody({ session, view, field, onDone }: { session: EditorSession; view: EditorView; field: FieldInfo | null; onDone(): void }) {
-  const { theme, layout, t, stored, setValue, showAllErrors, touchedPaths, review, unsavedPaths, resolveConflict, reviewBusy, locked } = useRenderContext();
+  const { theme, layout, t, stored, surfaceKey, setValue, showAllErrors, touchedPaths, review, unsavedPaths, resolveConflict, reviewBusy, locked } = useRenderContext();
   const dimensions = useWindowDimensions();
   const bounds = editorInputBounds(dimensions.height, useKeyboardHeight());
 
   const failures = useMemo(() => (field ? shownChecks(field.def, field.scope) : []), [field]);
-  const limit = useMemo(() => (field ? lengthLimit(field.def[CHECKS_KEY], field.def.value, field.scope.scopePath) : null), [field]);
+  // A character limit is read from a `length` check on the field's own value; on the free-text row
+  // that value is the array, which `length` counts in items, so no limit is stated for the text.
+  const limit = useMemo(() => (field && !session.other ? lengthLimit(field.def[CHECKS_KEY], field.def.value, field.scope.scopePath) : null), [field, session.other]);
   const counter = field && limit !== null ? counterOf(evaluateSafe(field.def.value, field.scope).value, limit) : null;
   const showErrors = showAllErrors || (session.path !== null && touchedPaths.has(session.path));
-  const placeholder = field && field.def.placeholder !== undefined ? evaluateString(field.def.placeholder, field.scope).value : undefined;
+  const placeholder = session.other
+    ? t("choice.otherPlaceholder")
+    : field && field.def.placeholder !== undefined
+      ? evaluateString(field.def.placeholder, field.scope).value
+      : undefined;
 
   // What the agent did to this field, by the same rules as the marks around the inline field.
   const conflict = field && session.path !== null ? review.conflictItems.find((item) => item.path === session.path) : undefined;
@@ -97,7 +109,7 @@ function EditorBody({ session, view, field, onDone }: { session: EditorSession; 
     if (change && !overwriting && !matchesHash(displayText(field.def, "value", field.scope), change.entry.fromHash)) changedFrom = change.entry.from;
   }
 
-  const name = session.label || t("editor.unnamed");
+  const name = session.other ? otherEditorName(session.label, otherRowLabel(session.other.label, t("choice.other")), t) : session.label || t("editor.unnamed");
   // The item headings as the app words them (`Item 2` for an item without a heading).
   const prefix = renderLabel(session.prefixLabel, stored);
   const fullName = prefix ? `${prefix}${LABEL_SEPARATOR}${name}` : name;
@@ -119,6 +131,20 @@ function EditorBody({ session, view, field, onDone }: { session: EditorSession; 
     if (checked.adopt) setMounted((previous) => ({ key: previous.key + 1, text: modelText }));
   }, [modelText]);
 
+  // The array of the free-text row as the form holds it, and as it is after an edit that the form
+  // has not drawn yet (two edits can arrive before the next render).
+  const arrayNow = useRef<string[]>([]);
+  arrayNow.current = field && session.other ? evaluateStringList(field.def.value, field.scope).value : [];
+  const store = (path: string, value: string) => {
+    const other = session.other;
+    if (!other) return setValue(path, value);
+    if (otherEditorBridge.write(surfaceKey, path, value)) return;
+    const next = writeOtherText(arrayNow.current, other.optionValues, other.single, value);
+    if (next === null) return;
+    arrayNow.current = next;
+    setValue(path, next);
+  };
+
   const done = () => {
     Keyboard.dismiss();
     onDone();
@@ -129,8 +155,8 @@ function EditorBody({ session, view, field, onDone }: { session: EditorSession; 
     // Stored exactly as the input reports it, on every change (see `valueToStore`).
     const value = valueToStore(next, current.shown, session.singleLine);
     if (value !== null) {
-      echo.current = noteEditorEdit(current, value, Date.now());
-      setValue(session.path, value);
+      echo.current = noteEditorEdit(current, value, Date.now(), session.other ? echoedOtherText(value, session.other.optionValues) : undefined);
+      store(session.path, value);
     }
     // Only a line break added to a one-line value is not kept as typed: show the kept text.
     const kept = value ?? current.shown;
@@ -288,7 +314,8 @@ export function FieldEditor({ context, editor }: { context: RenderContextValue; 
   const view = session ? editorView(session, context.locked) : null;
   const { t } = context;
   const title = session && view ? editorTitle(session, view.editable) : null;
-  const name = title?.name ?? t("editor.unnamed");
+  const name =
+    title?.other !== undefined ? otherEditorName(title.name ?? "", otherRowLabel(title.other, t("choice.other")), t) : (title?.name ?? t("editor.unnamed"));
   return (
     <Modal
       title={title?.readOnly ? t("editor.titleReadOnly", { name }) : name}

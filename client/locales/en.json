@@ -117,6 +117,7 @@
     "unnamed": "Text",
     "titleReadOnly": "{{name}} (read-only)",
     "answering": "Answering: {{name}}",
+    "otherNamed": "{{name}}: {{other}}",
     "singleLine": "Single-line field: line breaks are not kept.",
     "changedWas": "The agent changed this text. It was:",
     "readOnlySpoken": "{{name}}, read-only",

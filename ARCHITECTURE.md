@@ -1239,6 +1239,13 @@ keyboard whether or not the host moves the sheet.
   detaches it: read-only, with the last text it showed and the reason. Items are told apart
   by `id` or `key` (as the server matches them), else by their heading; a heading changes
   with the user's own typing too, so it counts only together with a new revision.
+- The free-text row of an `OpenChoicePicker` has the same expand button, and the editor edits its
+  typed text (`EditorTarget.kind: "other"`, `FieldSnapshot.other`; titled `Release timing: Another
+  date`). It writes nothing itself while the row is drawn: each text goes to the row through
+  `other-editor-bridge.ts`, which takes it as if typed into its box (so the row stays selected, a
+  blank text clears the typed element, drafts, "was X" marks and conflicts are those of the
+  field's one path); with no row drawn it writes the array (`writeOtherText`). It shows no
+  character counter, since a `length` check on that array counts items, not characters.
 - A deleted form unmounts its row, and the editor with it; the "removed" marker is the reason
   shown.
 - When a turn ends the form moves to a new row. The new row takes over an editor that the

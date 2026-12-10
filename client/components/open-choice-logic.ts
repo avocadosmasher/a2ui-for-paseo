@@ -18,6 +18,7 @@
 import { COMPONENT_CATALOG_KEY } from "../../shared/a2ui/spec";
 import type { ComponentDef } from "../../shared/a2ui/types";
 import { isJsonObject } from "../../shared/model/json";
+import type { Translate } from "../message";
 
 /** What the bound array says. */
 export interface Selection {
@@ -238,4 +239,37 @@ export function typeOther(view: OtherView, selected: readonly string[], optionVa
  */
 export function choiceSignature(def: ComponentDef): string {
   return JSON.stringify([def.component, def[COMPONENT_CATALOG_KEY] ?? null, def.variant === "multipleSelection", def.value ?? null, optionValuesOf(def.options)]);
+}
+
+// ---------------------------------------------------------------------------------------
+// The large editor (`../renderer/FieldEditor.tsx`) on the free-text row
+
+/** The text the free-text row holds according to the array: the typed element, or "" when there is none. */
+export function otherTextOf(selected: readonly string[], optionValues: readonly string[]): string {
+  return readSelection(selected, optionValues).typed ?? "";
+}
+
+/**
+ * What the editor writes for `text` when no drawn picker takes it (the row is scrolled out of
+ * a virtualised chat): what typing `text` in a selected row writes, or null when the array
+ * already says it. A drawn picker answers the editor itself (`../state/other-editor-bridge.ts`),
+ * which keeps what only the row knows (a text that lends its option's selection).
+ */
+export function writeOtherText(selected: readonly string[], optionValues: readonly string[], single: boolean, text: string): string[] | null {
+  const view: OtherView = { active: true, text: otherTextOf(selected, optionValues), lent: false };
+  return typeOther(view, selected, optionValues, single, text).value;
+}
+
+/**
+ * What `otherTextOf` will say once `text` was written: a blank text is not in the array, and a
+ * text that equals an option's value is that option. The editor's input keeps the text it
+ * shows, so this is what it must expect back as the echo of its own edit.
+ */
+export function echoedOtherText(text: string, optionValues: readonly string[]): string {
+  return isBlank(text) || optionValues.includes(text) ? "" : text;
+}
+
+/** The name of the free-text answer: the picker's label and the row's label (`Release timing: Another date`). */
+export function otherEditorName(label: string, other: string, t: Translate): string {
+  return label === "" ? other : t("editor.otherNamed", { name: label, other });
 }

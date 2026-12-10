@@ -7,22 +7,28 @@
  * own below, so it has the full width on a narrow phone. The box can be typed in only while
  * the row is selected; otherwise it is greyed out and shows the text typed before, which is
  * kept on this device and is not part of the answer (`../state/other-text-memory.ts`).
+ * An expand button at the right end of the box opens the form's large editor on the typed text
+ * (`../renderer/FieldEditor.tsx`, as for a TextField); the editor hands each text to this row
+ * (`../state/other-editor-bridge.ts`), which takes it as if it had been typed into the box.
  *
  * Every decision (what the array holds, what the box shows, what is kept) is a pure function
  * in `./open-choice-logic.ts`; this file only draws them. */
 import { TextInput } from "@getpaseo/plugin/client/ui";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Pressable, View, type TextInput as NativeTextInput } from "react-native";
+import { Pressable, Text, View, type TextInput as NativeTextInput } from "react-native";
 import { evaluateString, evaluateStringList } from "../../shared/eval/evaluate";
 import { useRenderContext } from "../renderer/context";
 import { FONT_BODY, MIN_TOUCH, leafMargin } from "../renderer/styles";
+import { otherEditorBridge } from "../state/other-editor-bridge";
 import { otherTextMemory } from "../state/other-text-memory";
 import { CHIP_GROUP_STYLE, ChoiceFilter, ChoiceLabel, NoMatches, OptionChip, OptionRow, choiceOptions, filterChoiceOptions } from "./ChoicePicker";
 import { groupName } from "./question-logic";
 import {
+  otherEditorName,
   otherRowLabel,
   choiceSignature,
   initialView,
+  isBlank,
   pressOption,
   pressOther,
   readSelection,
@@ -32,14 +38,14 @@ import {
   type OtherView,
   type Step,
 } from "./open-choice-logic";
-import { boundPath, CheckMessages, useFailingChecks, useInputName, useQuestionTitle, useShownLabel } from "./shared";
+import { boundPath, CheckMessages, SafeIcon, useFailingChecks, useInputName, useQuestionTitle, useShownLabel } from "./shared";
 import type { ComponentProps } from "./types";
 
 /** Width of an option row's marker with its gap: the box lines up with the option labels. */
 const MARKER_INDENT = 32;
 
 export function OpenChoicePickerComponent({ def, scope, a11y }: ComponentProps) {
-  const { theme, layout, t, locked, setValue, showAllErrors, touchedPaths, surfaceKey, revision } = useRenderContext();
+  const { theme, layout, t, locked, setValue, showAllErrors, touchedPaths, surfaceKey, revision, openEditor } = useRenderContext();
   const [filter, setFilter] = useState("");
   const single = def.variant !== "multipleSelection";
   const chips = def.displayStyle === "chips";
@@ -120,7 +126,24 @@ export function OpenChoicePickerComponent({ def, scope, a11y }: ComponentProps) 
     }
   };
 
+  // The large editor types into this row: a row that is not selected is selected first, as
+  // pressing its box does, and the text then goes in as the box's own text would.
+  const selectRow = () => {
+    if (latest.current.active) return;
+    apply({ ...pressOther(latest.current, selectedNow.current, optionValues, single), focus: false });
+  };
+  const bridge = useRef((_text: string) => {});
+  bridge.current = (text) => {
+    selectRow();
+    apply(typeOther(latest.current, selectedNow.current, optionValues, single, text));
+  };
+  useEffect(() => {
+    if (path === null) return undefined;
+    return otherEditorBridge.register(surfaceKey, path, { write: (text) => bridge.current(text) });
+  }, [surfaceKey, path]);
+
   const editable = !disabled && view.active;
+  const expandName = otherEditorName(name, otherLabel, t);
   const Option = chips ? OptionChip : OptionRow;
   const filtering = filter.trim() !== "";
   return (
@@ -153,43 +176,75 @@ export function OpenChoicePickerComponent({ def, scope, a11y }: ComponentProps) 
           theme={theme}
         />
       </View>
-      {/* Pressing the greyed-out box selects the row; a selected row's box takes the press itself. */}
-      <Pressable
-        accessible={false}
-        disabled={disabled || view.active}
-        onPress={() => apply(pressOther(latest.current, selectedNow.current, optionValues, single))}
-        style={{ marginLeft: chips ? 0 : MARKER_INDENT, marginTop: chips ? 4 : 0, marginBottom: 2 }}
-      >
-        <View style={{ pointerEvents: editable ? "auto" : "none" }}>
-          <TextInput
-            ref={input}
-            value={view.text}
-            // Stored exactly as the input reports it: rewriting the text of an input resets
-            // an IME composition (a Korean syllable loses its final consonant).
-            onChangeText={(text) => apply(typeOther(latest.current, selectedNow.current, optionValues, single, text))}
-            editable={editable}
-            placeholder={t("choice.otherPlaceholder")}
-            placeholderTextColor={theme.colors.foregroundMuted}
-            accessibilityLabel={t("choice.otherInput", { name: otherLabel })}
-            accessibilityState={{ disabled: !editable }}
-            multiline={false}
-            autoCapitalize="sentences"
-            textAlignVertical="center"
-            style={{
-              minHeight: MIN_TOUCH,
-              paddingHorizontal: 12,
-              paddingVertical: 8,
-              borderRadius: 8,
-              borderWidth: 1,
-              borderColor: theme.colors.border,
-              backgroundColor: editable ? theme.colors.surface2 : theme.colors.surface1,
-              // Greyed out while the row is not selected: that text is not part of the answer.
-              color: view.active ? theme.colors.foreground : theme.colors.foregroundMuted,
-              fontSize: FONT_BODY,
-            }}
+      <View style={{ marginLeft: chips ? 0 : MARKER_INDENT, marginTop: chips ? 4 : 0, marginBottom: 2 }}>
+        {/* Pressing the greyed-out box selects the row; a selected row's box takes the press itself. */}
+        <Pressable accessible={false} disabled={disabled || view.active} onPress={() => apply(pressOther(latest.current, selectedNow.current, optionValues, single))}>
+          <View style={{ pointerEvents: editable ? "auto" : "none" }}>
+            <TextInput
+              ref={input}
+              value={view.text}
+              // Stored exactly as the input reports it: rewriting the text of an input resets
+              // an IME composition (a Korean syllable loses its final consonant).
+              onChangeText={(text) => apply(typeOther(latest.current, selectedNow.current, optionValues, single, text))}
+              editable={editable}
+              placeholder={t("choice.otherPlaceholder")}
+              placeholderTextColor={theme.colors.foregroundMuted}
+              accessibilityLabel={t("choice.otherInput", { name: otherLabel })}
+              accessibilityState={{ disabled: !editable }}
+              multiline={false}
+              autoCapitalize="sentences"
+              textAlignVertical="center"
+              style={{
+                minHeight: MIN_TOUCH,
+                paddingLeft: 12,
+                // The right padding keeps the text clear of the expand button.
+                paddingRight: MIN_TOUCH,
+                paddingVertical: 8,
+                borderRadius: 8,
+                borderWidth: 1,
+                borderColor: theme.colors.border,
+                backgroundColor: editable ? theme.colors.surface2 : theme.colors.surface1,
+                // Greyed out while the row is not selected: that text is not part of the answer.
+                color: view.active ? theme.colors.foreground : theme.colors.foregroundMuted,
+                fontSize: FONT_BODY,
+              }}
+            />
+          </View>
+        </Pressable>
+        {/* Like the expand button of a TextField: 44 pt at the right end of the box, also on a submitted form (read-only). */}
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={t(!disabled ? "field.expand" : "field.read", { name: expandName })}
+          accessibilityHint={!disabled ? t("field.expandHint") : t("field.readHint")}
+          onPress={() => {
+            // The text the box shows greyed out is the one to edit: select the row so that it is the answer.
+            // An empty box leaves the row as it is until something is typed.
+            if (!disabled && !isBlank(latest.current.text)) selectRow();
+            openEditor({ componentId: def.id, scopePath: scope.scopePath, indexStack: scope.indexStack, kind: "other" });
+          }}
+          style={({ pressed }) => ({
+            position: "absolute",
+            top: 0,
+            right: 0,
+            width: MIN_TOUCH,
+            height: MIN_TOUCH,
+            alignItems: "center",
+            justifyContent: "center",
+            opacity: pressed ? 0.5 : 1,
+          })}
+        >
+          <SafeIcon
+            name="Maximize2"
+            size={16}
+            color={theme.colors.foregroundMuted}
+            fallback={
+              <Text numberOfLines={1} style={{ color: theme.colors.foregroundMuted, fontSize: 11 }}>
+                {t("field.open")}
+              </Text>
+            }
           />
-        </View>
-      </Pressable>
+        </Pressable>
+      </View>
       <CheckMessages failures={failures} visible={showAllErrors || (path !== null && touchedPaths.has(path))} />
     </View>
   );

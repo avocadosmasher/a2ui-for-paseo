@@ -117,6 +117,7 @@
     "unnamed": "텍스트",
     "titleReadOnly": "{{name}} (읽기 전용)",
     "answering": "작성 중: {{name}}",
+    "otherNamed": "{{name}}: {{other}}",
     "singleLine": "한 줄 입력란이라 줄바꿈은 저장되지 않습니다.",
     "changedWas": "에이전트가 이 내용을 바꿨습니다. 이전 내용:",
     "readOnlySpoken": "{{name}}, 읽기 전용",
