@@ -1,7 +1,8 @@
 /**
- * TRIAL (time picker candidates). What the candidates share: their props, the 44 pt icon
- * button, the ":" between hour and minute, and the two typed fields (`TypedTimeFields`) that
- * the grid and the wheels offer behind their keyboard button.
+ * What the time picker styles share: their props, the 44 pt icon button, the ":" between hour
+ * and minute, and the two typed fields (`TypedTimeFields`) behind the keyboard button of the
+ * steppers, the grid and the wheels. The steppers (the default, `StepperTime.tsx`) use this file
+ * too, so it stays when the losing candidates are removed.
  */
 import { TextInput } from "@getpaseo/plugin/client/ui";
 import { useEffect, useRef, useState, type RefObject } from "react";
@@ -28,7 +29,8 @@ export interface TimePartProps {
   t: Translate;
 }
 
-export function TrialIconButton({ icon, label, onPress, theme, disabled, selected }: { icon: string; label: string; onPress(): void; theme: Theme; disabled?: boolean; selected?: boolean }) {
+/** `bordered` draws a faint circular outline (the steppers' - and +); the border colour is the theme's, so it follows light and dark. */
+export function TrialIconButton({ icon, label, onPress, theme, disabled, selected, bordered }: { icon: string; label: string; onPress(): void; theme: Theme; disabled?: boolean; selected?: boolean; bordered?: boolean }) {
   return (
     <Pressable
       accessibilityRole="button"
@@ -42,6 +44,8 @@ export function TrialIconButton({ icon, label, onPress, theme, disabled, selecte
         alignItems: "center",
         justifyContent: "center",
         borderRadius: MIN_TOUCH / 2,
+        borderWidth: bordered ? 1 : 0,
+        borderColor: theme.colors.border,
         backgroundColor: selected ? theme.colors.surface2 : "transparent",
         opacity: disabled ? 0.35 : pressed ? 0.6 : 1,
       })}

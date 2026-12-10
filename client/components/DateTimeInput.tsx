@@ -35,12 +35,14 @@ import type { ComponentProps } from "./types";
 import { GridTime } from "./time-picker/GridTime";
 import { ListTime } from "./time-picker/ListTime";
 import type { TimePartProps } from "./time-picker/parts";
+import { StepperTime } from "./time-picker/StepperTime";
 import { timeAllowedOn } from "./time-picker/time-logic";
 import { useTimePickerStyle, type TimePickerStyle } from "./time-picker/trial-setting";
 import { WheelTime } from "./time-picker/WheelTime";
 
-/** TRIAL: the candidates for the time part besides the steppers ("steppers", drawn below). */
-const TIME_CANDIDATES: Record<Exclude<TimePickerStyle, "steppers">, (props: TimePartProps) => ReactNode> = {
+/** The time part: the steppers (the default, the owner's pick) and, TRIAL, the other candidates. */
+const TIME_STYLES: Record<TimePickerStyle, (props: TimePartProps) => ReactNode> = {
+  steppers: StepperTime,
   list: ListTime,
   grid: GridTime,
   wheels: WheelTime,
@@ -102,27 +104,6 @@ function TextButton({ label, onPress, theme, primary, disabled }: { label: strin
   );
 }
 
-/** `- 14 +` that wraps around at both ends. `label` names what is stepped ("hour"). */
-function Stepper({ label, value, size, onChange, theme, t }: { label: string; value: number; size: number; onChange(value: number): void; theme: Theme; t: Translate }) {
-  const wrap = (delta: number) => onChange((((value + delta) % size) + size) % size);
-  return (
-    <View style={{ flexDirection: "row", alignItems: "center" }} accessible={false}>
-      <IconButton icon="Minus" label={t("picker.decrease", { name: label })} onPress={() => wrap(-1)} theme={theme} />
-      <Text
-        accessibilityRole="adjustable"
-        accessibilityLabel={label}
-        accessibilityValue={{ text: String(value).padStart(2, "0") }}
-        accessibilityActions={[{ name: "increment" }, { name: "decrement" }]}
-        onAccessibilityAction={(event) => wrap(event.nativeEvent.actionName === "increment" ? 1 : -1)}
-        style={{ minWidth: 40, textAlign: "center", color: theme.colors.foreground, fontSize: 22, fontWeight: "600" }}
-      >
-        {String(value).padStart(2, "0")}
-      </Text>
-      <IconButton icon="Plus" label={t("picker.increase", { name: label })} onPress={() => wrap(1)} theme={theme} />
-    </View>
-  );
-}
-
 interface PickerProps {
   mode: PickerMode;
   initial: ParsedValue | null;
@@ -160,7 +141,7 @@ function Picker({ mode, initial, min, max, theme, layout, t, onDone, timeStyle, 
     onDone(writeValue(mode, nextDate, nextTime, initial));
   const move = (delta: number) => setView((current) => shiftMonth(current.year, current.month, delta));
   const todayYmd = today();
-  const TimeCandidate = timeStyle === "steppers" ? null : TIME_CANDIDATES[timeStyle];
+  const TimeCandidate = TIME_STYLES[timeStyle];
   const allowedTime = (candidate: Hms) => timeAllowedOn(mode, effectiveDate, candidate, min, max);
   // Return in a typed time: take it and finish, when "Done" could.
   const submitTime = (next: Hms) => {
@@ -235,34 +216,9 @@ function Picker({ mode, initial, min, max, theme, layout, t, onDone, timeStyle, 
           ))}
         </View>
       ) : null}
-      {showTime && TimeCandidate ? (
+      {showTime ? (
         <View style={{ alignItems: "center" }}>
           <TimeCandidate time={time} onChange={setTime} allowed={allowedTime} onSubmit={submitTime} onGrab={onGrab} theme={theme} layout={layout} t={t} />
-        </View>
-      ) : showTime ? (
-        <View style={{ alignItems: "center" }}>
-          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "center", flexWrap: "wrap" }}>
-            <Stepper label={t("picker.hour")} value={time.hour} size={24} onChange={(hour) => setTime({ ...time, hour })} theme={theme} t={t} />
-            <Text style={{ color: theme.colors.foreground, fontSize: 22, fontWeight: "700", marginHorizontal: 2 }}>:</Text>
-            <Stepper label={t("picker.minute")} value={time.minute} size={60} onChange={(minute) => setTime({ ...time, minute })} theme={theme} t={t} />
-          </View>
-          <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "center" }}>
-            {[0, 15, 30, 45].map((minute) => {
-              const selected = time.minute === minute;
-              return (
-                <Pressable
-                  key={minute}
-                  accessibilityRole="button"
-                  accessibilityLabel={t("picker.setMinutes", { minute })}
-                  accessibilityState={{ selected }}
-                  onPress={() => setTime({ ...time, minute })}
-                  style={{ minHeight: MIN_TOUCH, minWidth: MIN_TOUCH, margin: 2, paddingHorizontal: 12, borderRadius: 22, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: selected ? theme.colors.accent : theme.colors.border, backgroundColor: selected ? theme.colors.accent : theme.colors.surface2 }}
-                >
-                  <Text style={{ color: selected ? theme.colors.accentForeground : theme.colors.foreground, fontSize: FONT_CAPTION + 1 }}>:{String(minute).padStart(2, "0")}</Text>
-                </Pressable>
-              );
-            })}
-          </View>
         </View>
       ) : null}
       {!allowed ? (

@@ -199,6 +199,7 @@
     "plus30Label": "Add 30 minutes",
     "typeTime": "Type the time",
     "showGrid": "Pick from the grid",
+    "showSteppers": "Use the - and + buttons",
     "showWheels": "Use the wheels",
     "gridFieldHint": "Shows its grid below",
     "wheelHint": "Swipe up or down to change. Double-tap to type the number."

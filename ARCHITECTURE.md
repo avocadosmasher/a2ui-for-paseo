@@ -1393,7 +1393,7 @@ background (`AppState`), and shown again by the next row of the same form.
 
 Until the owner picks one, the time part of the `DateTimeInput` picker has four candidates,
 chosen in Settings > Plugins > A2UI for Paseo > "Time picker style (trial)": the steppers
-(default, unchanged), "Type + list" (`ListTime`), "Grid" (`GridTime`) and "Wheels"
+(default, the owner's pick: `StepperTime.tsx`, bordered 44 pt - / + circles and a keyboard button for two typed fields), "Type + list" (`ListTime`), "Grid" (`GridTime`) and "Wheels"
 (`WheelTime`), each in `client/components/time-picker/`, with their pure logic (typed time
 parsing, wrap-around, the 15-minute list, digit fields, min/max, wheel snapping, fling and
 mouse-wheel steps) in `time-logic.ts` (`test/time-picker-logic.test.ts`). The setting is its

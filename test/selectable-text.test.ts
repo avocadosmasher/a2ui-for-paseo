@@ -69,10 +69,10 @@ const SELECTABLE = /\sselectable(\s|=\{(?!false\}))/;
 const LEFT_OUT: { file: string; tag: string; why: string }[] = [
   { file: "client/components/Question.tsx", tag: "selectable={false}", why: "the invisible copy that measures the summary" },
   { file: "client/components/TextField.tsx", tag: "selectable={false}", why: "the invisible copy that sizes a web field" },
-  { file: "client/components/DateTimeInput.tsx", tag: 'accessibilityRole="adjustable"', why: "the hour and minute steppers are controls" },
+  { file: "client/components/time-picker/StepperTime.tsx", tag: 'accessibilityRole="adjustable"', why: "the hour and minute steppers are controls" },
   { file: "client/components/DateTimeInput.tsx", tag: 'accessibilityRole="header"', why: "month and year above the day grid of the picker" },
   { file: "client/components/DateTimeInput.tsx", tag: "paddingVertical: 4", why: "weekday initials of the picker, hidden from screen readers" },
-  { file: "client/components/DateTimeInput.tsx", tag: "marginHorizontal: 2", why: 'the ":" between the time steppers' },
+  { file: "client/components/time-picker/StepperTime.tsx", tag: "marginHorizontal: 2", why: 'the ":" between the time steppers' },
   { file: "client/renderer/SurfaceView.tsx", tag: "accessibilityLabel={label}", why: '"Saving" with its moving dots, a passing status' },
   { file: "client/settings/PromptSettings.tsx", tag: "", why: "the settings screen, not a form" },
 ];

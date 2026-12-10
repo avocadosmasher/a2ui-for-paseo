@@ -199,6 +199,7 @@
     "plus30Label": "30분 더하기",
     "typeTime": "시간 직접 입력",
     "showGrid": "표에서 고르기",
+    "showSteppers": "- / + 버튼으로 고르기",
     "showWheels": "휠로 고르기",
     "gridFieldHint": "아래에 고를 수 있는 표를 보여 줍니다",
     "wheelHint": "위아래로 밀어 바꿉니다. 두 번 탭하면 숫자를 입력합니다."
