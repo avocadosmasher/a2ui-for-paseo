@@ -8,11 +8,14 @@ import { SurfaceStore } from "./server/surfaces/store";
 import { submitSurface, unlockSurface } from "./server/surfaces/submit";
 import { createRenderTool } from "./server/tool/render-tool";
 import { getAjv } from "./server/validation/schemas";
+import { timePickerTrialSettings } from "./shared/time-picker-trial";
 
 export default function contribute(server: PluginServerContext) {
   getAjv();
   const store = new SurfaceStore();
   const settings = registerPromptSettings(server);
+  // TRIAL: Paseo serves a settings document only if the server registers it.
+  server.registerSettings(timePickerTrialSettings);
   const tools = { json: createRenderTool(store, "json"), express: createRenderTool(store, "express") };
   registerHooks(server, store, tools, settings.source);
   server.handle(saveDraftRpc, (input, { paseo }) => saveDraft(store, paseo, input));

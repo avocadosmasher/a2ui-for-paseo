@@ -8,25 +8,15 @@
  * (change `scope` to "device" to choose per device instead). Read while loading or on any
  * error: the current steppers.
  *
- * To remove: delete this file and the losing candidates, `client/settings/TimePickerTrialSettings.tsx`
+ * To remove: delete this file, `shared/time-picker-trial.ts` and its registration in
+ * `index.server.ts` and the losing candidates, `client/settings/TimePickerTrialSettings.tsx`
  * and its use in `PromptSettings.tsx`, the `settings.timePicker*` messages, and pass the
  * winner directly in `DateTimeInput.tsx`.
  */
-import { defineSettings } from "@getpaseo/plugin";
 import { useSettings } from "@getpaseo/plugin/client";
-import { z } from "zod";
+import { timePickerTrialSettings, type TimePickerStyle } from "../../../shared/time-picker-trial";
 
-export const TIME_PICKER_STYLES = ["steppers", "list", "grid", "wheels"] as const;
-export type TimePickerStyle = (typeof TIME_PICKER_STYLES)[number];
-
-export const timePickerTrialSettings = defineSettings({
-  id: "time-picker-trial",
-  scope: "host",
-  version: 1,
-  schema: z.object({
-    style: z.enum(TIME_PICKER_STYLES).default("steppers"),
-  }),
-});
+export type { TimePickerStyle };
 
 /** The candidate to draw; the steppers until the setting is read, and when it cannot be. */
 export function useTimePickerStyle(): TimePickerStyle {

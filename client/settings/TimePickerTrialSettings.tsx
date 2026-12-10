@@ -5,7 +5,7 @@
 import { useCallback, useMemo } from "react";
 import { useSettings } from "@getpaseo/plugin/client";
 import { SettingsCard, SettingsSection, SettingsSelect } from "@getpaseo/plugin/client/ui";
-import { timePickerTrialSettings, type TimePickerStyle } from "../components/time-picker/trial-setting";
+import { timePickerTrialSettings, type TimePickerStyle } from "../../shared/time-picker-trial";
 import type { MessageKey } from "../message";
 import { useT } from "../messages";
 

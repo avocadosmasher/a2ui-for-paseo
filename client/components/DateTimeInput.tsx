@@ -270,7 +270,7 @@ function Picker({ mode, initial, min, max, theme, layout, t, onDone, timeStyle, 
           {outOfRangeText(t, min, max)}
         </Text>
       ) : null}
-      <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", gap: 8 }}>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "center", gap: 8 }}>
         {showDate ? (
           <TextButton
             label={t("picker.today")}
