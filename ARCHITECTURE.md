@@ -1212,16 +1212,40 @@ warning colour from 90 % of the limit, the danger colour above it. A `regex` lim
 `max` read from data, or a limit inside `or`/`not` shows no counter.
 
 **Large editor.** Each growing field has a 44 pt expand button. It opens one editor per form
-(`FieldEditor`, hosted by `SurfaceView`; state in `useFieldEditor`) in Paseo's `Modal`: a
-dialog on wide windows, a sheet on compact ones. The body is not the modal's scroller
-(`scrollable={false}`), so it fills the height the host gives it and the input takes the
-room between the context line and the footer. While an on-screen keyboard shows, the
-input's height is also capped at window height − keyboard − 260 pt of chrome, at least four
-lines (`editorInputBounds`), so the counter, the check messages and "Done" end above the
-keyboard whether or not the host moves the sheet. On iOS and Android the text area is the
-SDK's `ScrollView` holding an input that grows with its text and never scrolls itself
-(`editorScrollOwner`), and text typed at the end scrolls it along (`typedAtEnd`); on the web
-the input scrolls itself. See "Gestures in the phone sheet".
+(`FieldEditor`, hosted by `SurfaceView`; state in `useFieldEditor`). The editing itself
+(`EditorBody`) is the same everywhere; only its container depends on the platform
+(`editorContainer`):
+
+- Web (the desktop app, browsers): Paseo's `Modal` dialog. The body is not the modal's
+  scroller (`scrollable={false}`), so it fills the height the host gives it and the input
+  takes the room between the context line and the footer, scrolling its own text. While an
+  on-screen keyboard shows, the input's height is also capped at window height − keyboard −
+  260 pt of chrome, at least four lines (`editorInputBounds`), so the counter, the check
+  messages and "Done" end above the keyboard.
+- iOS and Android: a full-screen page in React Native's own `Modal` (`EditorPage`, sliding in
+  from below, `presentationStyle="fullScreen"` on iOS; Android's back button closes it like
+  "Done"). A header with the title (the dialog's title) and "Done" ("Close" when read-only),
+  then the context line, the input filling the rest, and the footer above the keyboard; the
+  background is the theme's `surface0`. The multiline input is the only scroller and scrolls
+  itself natively; read-only text is in React Native's `ScrollView`. Why not the host's sheet:
+  see "Gestures in the phone sheet".
+  - iOS: `SafeAreaView` keeps the status bar and the home indicator clear and
+    `KeyboardAvoidingView` (`padding`) lifts the content over the keyboard.
+  - Android: the page's window is drawn under the status and navigation bars and is not
+    resized for the keyboard. React Native's `Modal` follows the app into edge-to-edge (the
+    app sets `edgeToEdgeEnabled`; RN then forces `statusBarTranslucent` and
+    `navigationBarTranslucent`), and the app's keyboard library
+    (react-native-keyboard-controller) sets every `Modal` window to `adjustNothing`. So the
+    page pads itself: `StatusBar.currentHeight` on top; at the bottom the navigation bar
+    (`navigationBarInset`: the screen − window gap when it looks like a bar, else 48 pt, the
+    3-button bar, so a wrong guess leaves a gap rather than hiding text) plus the keyboard,
+    minus whatever the window shrank by (`pageBottomPadding`, for a host whose window does
+    resize). The keyboard's height comes from React Native's `Keyboard`, which reads the
+    app's main window and may miss a keyboard raised for the page's own window, and from the
+    keyboard library's `KeyboardController::keyboard*` events on the device event emitter,
+    which follow that window; once those are heard, `Keyboard` is ignored. The input is
+    focused again when the page is shown, since Android may not raise the keyboard for an
+    input focused before its window had focus.
 
 - The editor's input holds the text being typed and nothing else is kept there: every
   change is written at once with the same `setValue` as the inline field, so an edit takes
@@ -1396,20 +1420,25 @@ background (`AppState`), and shown again by the next row of the same form.
 
 On a phone the host draws `Modal` as a gorhom bottom sheet (`@gorhom/bottom-sheet` 5,
 snap points 65 % and 90 %, pan down to close). Its content drag moves the sheet on any
-finger movement; the SDK offers no prop to turn that off or to register a drag with it.
-What it does offer, and what the plugin uses (`test/sheet-gestures.test.ts`):
+finger movement; the SDK offers no prop to turn that off or to register a drag with it, and
+the sheet's own content-drag API needs `react-native-gesture-handler`, which a plugin cannot
+import. What follows from that (`test/sheet-gestures.test.ts`):
 
-- The SDK's `ScrollView` is the sheet's own scroller in a sheet (`BottomSheetScrollView`).
-  The sheet follows its scroll position: a swipe down scrolls the content back before it
-  moves the sheet. A view that scrolls by itself (a text input) is unknown to the sheet,
-  which then took a swipe down in a scrolled text as a drag of the sheet. The large editor's
-  text is therefore scrolled by that `ScrollView`. As everywhere in Paseo's sheets, the
-  content scrolls only once the sheet is fully open; the keyboard opens it fully.
+- The large editor is not drawn in the sheet on phones. Two attempts to scroll a long text
+  inside it failed on an Android phone: with the input scrolling itself, a swipe up scrolled
+  the text with a stutter and a swipe down dragged the sheet; with the input growing inside
+  the SDK's `ScrollView` (the sheet's `BottomSheetScrollView`), neither swipe scrolled the
+  text once the keyboard was up. React Native's own `Modal` has no sheet, so on iOS and
+  Android the editor is a full-screen page there, whose input scrolls itself like any text
+  editor (see "Large editor" under "Text fields and the large editor"). The web keeps the
+  host's dialog, which has no drag.
 - A JS responder that blocks native gestures cancels the sheet's drag if the drag has not
   started yet (Gesture Handler's `handleSetJSResponder`). The wheels claim the touch when
   the finger lands, on phones only, so a fast swipe reaches them before it reaches the
   sheet's threshold. It is a race the wheel now starts one move earlier, not a lock: a
-  swipe faster than one JS frame can still move the sheet.
+  swipe faster than one JS frame can still move the sheet. Drawing the time picker in a
+  native `Modal` as well would end the race (nothing there competes with the wheel's
+  responder); that is not done yet.
 
 ## Time picker styles
 

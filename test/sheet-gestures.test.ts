@@ -1,41 +1,110 @@
 /**
- * Content gestures inside the host's phone sheet (a gorhom bottom sheet whose content drag
- * moves the sheet): the large editor's text is scrolled by the SDK's `ScrollView`, which the
- * sheet knows, and a time picker wheel takes a touch as soon as the finger lands, so its
- * responder cancels the sheet's drag before a fast swipe starts it.
+ * Content gestures and the host's phone sheet (a gorhom bottom sheet whose content drag moves
+ * the sheet). The large editor is not drawn in that sheet on phones: it is a full-screen page in
+ * React Native's own `Modal`, where its input is the only scroller and scrolls itself; the web
+ * keeps the host's dialog. A time picker wheel, still in the sheet, takes a touch as soon as the
+ * finger lands, so its responder cancels the sheet's drag before a fast swipe starts it.
  */
 import { describe, expect, it } from "vitest";
 import editorSource from "../client/renderer/FieldEditor.tsx?raw";
 import wheelSource from "../client/components/time-picker/WheelTime.tsx?raw";
-import { editorScrollOwner, typedAtEnd } from "../client/components/text-field-logic";
+import {
+  ANDROID_NAV_FALLBACK,
+  editorContainer,
+  HOST_KEYBOARD_HIDE_EVENTS,
+  HOST_KEYBOARD_SHOW_EVENTS,
+  hostKeyboardHeight,
+  navigationBarInset,
+  pageBottomPadding,
+} from "../client/components/text-field-logic";
 import { isWheelTap, WHEEL_TAP_SLOP, wheelClaimsOnTouch, wheelTapAction } from "../client/components/time-picker/time-logic";
 
-describe("large editor: what scrolls the text", () => {
-  it("is the SDK's scroller on iOS and Android, the input itself on the web", () => {
-    expect(editorScrollOwner("ios")).toBe("scroller");
-    expect(editorScrollOwner("android")).toBe("scroller");
-    expect(editorScrollOwner("web")).toBe("input");
+/** The source between two markers (the first after `from`). */
+function between(source: string, from: string, to: string): string {
+  const start = source.indexOf(from);
+  expect(start).toBeGreaterThanOrEqual(0);
+  const end = source.indexOf(to, start + from.length);
+  expect(end).toBeGreaterThan(start);
+  return source.slice(start, end);
+}
+
+describe("large editor: its container", () => {
+  it("is a native page on iOS and Android, the host's dialog on the web", () => {
+    expect(editorContainer("ios")).toBe("page");
+    expect(editorContainer("android")).toBe("page");
+    expect(editorContainer("web")).toBe("dialog");
+    expect(editorContainer("windows")).toBe("dialog");
   });
 
-  it("follows the caret only for text typed at the end", () => {
-    expect(typedAtEnd(10, 10)).toBe(true);
-    expect(typedAtEnd(4, 10)).toBe(false);
-    // Selection not reported yet: do not move the scroller.
-    expect(typedAtEnd(null, 0)).toBe(false);
+  it("draws the page in React Native's Modal: full screen, sliding, closed by Android's back like Done", () => {
+    expect(editorSource).toMatch(/import \{[^}]*\bModal as NativeModal\b[^}]*\} from "react-native"/);
+    expect(editorSource).toContain("const CONTAINER = editorContainer(Platform.OS);");
+    const page = between(editorSource, "function EditorPage(", "function AndroidPage(");
+    const modal = between(page, "<NativeModal", ">\n");
+    expect(modal).toContain('animationType="slide"');
+    expect(modal).toContain('presentationStyle="fullScreen"');
+    expect(modal).toContain("statusBarTranslucent");
+    expect(modal).toContain("onRequestClose={close}");
+    expect(page).toMatch(/const close = \(\) => \{\s*Keyboard\.dismiss\(\);\s*onClose\(\);/);
+    // Safe area and keyboard: SafeAreaView + KeyboardAvoidingView on iOS, padding on Android.
+    expect(page).toMatch(/Platform\.OS === "ios" \? \([\s\S]*<SafeAreaView[\s\S]*<KeyboardAvoidingView behavior="padding"[\s\S]*<AndroidPage/);
+    const android = between(editorSource, "function AndroidPage(", "export function FieldEditor(");
+    expect(android).toContain("paddingTop: StatusBar.currentHeight ?? 0");
+    expect(android).toContain("paddingBottom: pageBottomPadding(keyboard, rest.current, height, inset)");
+    // The theme's surface is the page's background, and the header has the title and "Done".
+    expect(page).toContain("backgroundColor: theme.colors.surface0");
+    expect(page).toContain("<AndroidPage background={theme.colors.surface0}>");
+    expect(page).toMatch(/<Text selectable accessibilityRole="header"[^>]*>\s*\{title\}/);
+    expect(page).toContain('<DoneButton editable={editable} onPress={close} alignSelf="center" />');
   });
 
-  it("puts a non-scrolling input inside the SDK's ScrollView on phones", () => {
-    expect(editorSource).toMatch(/import \{[^}]*\bScrollView\b[^}]*\} from "@getpaseo\/plugin\/client\/ui"/);
-    expect(editorSource).toMatch(/import \{[^}]*\bTextInput\b[^}]*\} from "@getpaseo\/plugin\/client\/ui"/);
-    expect(editorSource).toContain("editorScrollOwner(Platform.OS)");
-    const branch = editorSource.slice(editorSource.indexOf('scrollOwner === "scroller"'), editorSource.indexOf("// Read-only"));
-    expect(branch).toMatch(/<ScrollView[\s\S]*keyboardShouldPersistTaps="handled"[\s\S]*<TextInput[^>]*scrollEnabled=\{false\}[\s\S]*<\/ScrollView>/);
-    // The web input keeps scrolling itself (no scrollEnabled there).
-    const web = branch.slice(branch.indexOf(") : ("));
-    expect(web).toMatch(/<TextInput key=\{mounted\.key\} \{\.\.\.inputProps\} style=/);
-    expect(web).not.toContain("scrollEnabled");
-    // The body stays bounded so the text area fills it between the context line and "Done".
-    expect(editorSource).toContain("<Modal.Content scrollable={false}");
+  it("on the page the input scrolls itself and is in no scroller; the web keeps the host's dialog", () => {
+    const field = between(editorSource, "export function FieldEditor(", "\n}\n");
+    expect(field).toMatch(/if \(CONTAINER === "page"\) \{\s*return \(\s*<EditorPage/);
+    expect(field).toMatch(/<EditorBody [^>]*\bpage inputRef=\{inputRef\} \/>/);
+    // The dialog: the host's Modal with a bounded body, as before.
+    expect(editorSource).toMatch(/import \{[^}]*\bModal\b[^}]*\} from "@getpaseo\/plugin\/client\/ui"/);
+    expect(field).toContain("<Modal.Content scrollable={false}");
+    expect(field).toMatch(/<EditorBody [^>]*page=\{false\} \/>/);
+    // One input for both containers, never wrapped in a scroller and never stopped from scrolling.
+    const editable = between(editorSource, "{view.editable ? (", "<FieldFooter");
+    expect(editable.match(/<TextInput\b/g)).toHaveLength(1);
+    expect(editable).not.toContain("scrollEnabled");
+    expect(editable.slice(0, editable.indexOf(") : ("))).not.toMatch(/<(ScrollView|ReadScroller|PageScrollView)\b/);
+    // The read-only text scrolls in React Native's ScrollView on the page, the SDK's in the dialog.
+    expect(editorSource).toContain("const ReadScroller = page ? PageScrollView : ScrollView;");
+    // The phone scroller of the previous attempt is gone.
+    for (const gone of ["editorScrollOwner", "typedAtEnd", "scrollToEnd", "onContentSizeChange"]) expect(editorSource).not.toContain(gone);
+  });
+
+  it("pads the Android page for the navigation bar and the keyboard the window did not make room for", () => {
+    // A window shorter than the screen by a bar: that bar. Nothing readable: the 3-button bar.
+    expect(navigationBarInset(800, 752)).toBe(48);
+    expect(navigationBarInset(800, 776)).toBe(24);
+    expect(navigationBarInset(800, 800)).toBe(ANDROID_NAV_FALLBACK);
+    expect(navigationBarInset(800, 500)).toBe(ANDROID_NAV_FALLBACK);
+    expect(navigationBarInset(Number.NaN, 800)).toBe(ANDROID_NAV_FALLBACK);
+    // No keyboard: the inset alone.
+    expect(pageBottomPadding(0, 800, 800, 24)).toBe(24);
+    // Keyboard, window not resized (edge-to-edge, adjustNothing): the whole keyboard.
+    expect(pageBottomPadding(300, 800, 800, 24)).toBe(324);
+    // Window resized for the keyboard: nothing more to add.
+    expect(pageBottomPadding(300, 800, 500, 24)).toBe(24);
+    // Not measured yet: no shrink assumed.
+    expect(pageBottomPadding(300, 0, 0, 24)).toBe(324);
+    expect(pageBottomPadding(Number.NaN, 800, 800, 24)).toBe(24);
+  });
+
+  it("reads the keyboard library's height from its events, and React Native's Keyboard until it speaks", () => {
+    expect(hostKeyboardHeight({ height: 291.5, duration: 250 })).toBe(291.5);
+    expect(hostKeyboardHeight({ height: 0 })).toBe(0);
+    expect(hostKeyboardHeight({ height: "300" })).toBe(0);
+    expect(hostKeyboardHeight(null)).toBe(0);
+    expect(hostKeyboardHeight(undefined)).toBe(0);
+    expect([...HOST_KEYBOARD_SHOW_EVENTS, ...HOST_KEYBOARD_HIDE_EVENTS].every((name) => name.startsWith("KeyboardController::"))).toBe(true);
+    const hook = between(editorSource, "function usePageKeyboardHeight(", "function EditorBody(");
+    expect(hook).toContain("if (!host.heard) setHeight(next);");
+    expect(hook).toMatch(/DeviceEventEmitter\.addListener\(name/);
   });
 });
 

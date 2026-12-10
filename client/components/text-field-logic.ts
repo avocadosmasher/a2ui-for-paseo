@@ -126,25 +126,61 @@ export function editorInputBounds(windowHeight: number, keyboardHeight: number):
 }
 
 /**
- * What scrolls the large editor's text.
- * - `scroller` (iOS, Android): the host's `ScrollView`, with the input inside it growing with
- *   its text and never scrolling itself. On a phone the editor is a bottom sheet whose drag
- *   follows the scroll position of the scrollers registered with it, which the SDK's
- *   `ScrollView` is and a text input is not: with the text scrolling inside the input, a
- *   swipe down in a scrolled text dragged the sheet instead of scrolling the text back.
- * - `input` (web: the desktop dialog, browsers): the `textarea` scrolls itself, as before.
+ * What holds the large editor.
+ * - `page` (iOS, Android): React Native's own `Modal`, a full-screen page whose multiline input
+ *   is the only scroller and scrolls itself natively. The host's `Modal` is a bottom sheet on a
+ *   phone whose content drag moves the sheet, and the SDK gives a plugin no way to stop that:
+ *   a swipe in a long text either dragged the sheet or, in the SDK's sheet scroller, did not
+ *   scroll at all once the keyboard was up. A native `Modal` has no sheet.
+ * - `dialog` (web: the desktop app, browsers): the host's `Modal` with a self-scrolling input.
  */
-export function editorScrollOwner(platform: string): "scroller" | "input" {
-  return platform === "web" ? "input" : "scroller";
+export function editorContainer(platform: string): "page" | "dialog" {
+  return platform === "ios" || platform === "android" ? "page" : "dialog";
+}
+
+/** Bottom inset assumed for Android's navigation bar when it cannot be read: the 3-button bar. */
+export const ANDROID_NAV_FALLBACK = 48;
+/** A larger gap between the screen and the window is not a navigation bar (landscape, split screen). */
+const ANDROID_NAV_MAX = 64;
+
+/**
+ * Room the editor page leaves at the bottom on Android for the navigation bar. The page is
+ * drawn under the system bars (React Native's `Modal` is edge-to-edge once the app is), and
+ * React Native reports no bottom inset: where the window is shorter than the screen by a
+ * bar's height that is it, else the 3-button bar's height, so a guess errs by a small gap
+ * rather than by text under the bar.
+ */
+export function navigationBarInset(screenHeight: number, windowHeight: number): number {
+  const gap = screenHeight - windowHeight;
+  return Number.isFinite(gap) && gap > 0 && gap <= ANDROID_NAV_MAX ? Math.round(gap) : ANDROID_NAV_FALLBACK;
 }
 
 /**
- * Whether an edit was typed with the caret at the end of the text (`selectionEnd`, null when
- * not reported yet, against the length before the edit). The editor's scroller then follows
- * the growing text so the caret stays in view.
+ * Bottom padding of the editor page on Android: the navigation bar's inset, plus the part of
+ * the keyboard the window has not already made room for. `restHeight` is the page's height
+ * while no keyboard showed, `height` its height now: a window that shrinks for the keyboard
+ * (`adjustResize` honoured) leaves nothing to add, one that does not (edge-to-edge, or the
+ * keyboard library's `adjustNothing`) leaves the whole keyboard.
  */
-export function typedAtEnd(selectionEnd: number | null, previousLength: number): boolean {
-  return selectionEnd !== null && selectionEnd >= previousLength;
+export function pageBottomPadding(keyboardHeight: number, restHeight: number, height: number, inset: number): number {
+  const keyboard = Number.isFinite(keyboardHeight) && keyboardHeight > 0 ? keyboardHeight : 0;
+  const shrunk = restHeight > 0 && height > 0 && restHeight > height ? restHeight - height : 0;
+  return Math.max(0, inset) + Math.max(0, keyboard - shrunk);
+}
+
+/**
+ * Keyboard events of the host app's keyboard library (react-native-keyboard-controller,
+ * on the global device event emitter). On Android it follows the keyboard inside a React
+ * Native `Modal`'s own window, where the app's root view, and so React Native's `Keyboard`,
+ * may report nothing. Read as an addition: without them the page uses `Keyboard` alone.
+ */
+export const HOST_KEYBOARD_SHOW_EVENTS = ["KeyboardController::keyboardWillShow", "KeyboardController::keyboardDidShow"] as const;
+export const HOST_KEYBOARD_HIDE_EVENTS = ["KeyboardController::keyboardWillHide", "KeyboardController::keyboardDidHide"] as const;
+
+/** The keyboard height (pt, above the navigation bar) in such an event; 0 when it carries none. */
+export function hostKeyboardHeight(event: unknown): number {
+  const height = event !== null && typeof event === "object" ? (event as { height?: unknown }).height : undefined;
+  return typeof height === "number" && Number.isFinite(height) && height > 0 ? height : 0;
 }
 
 // ---------------------------------------------------------------------------------------
@@ -203,8 +239,9 @@ export const SINGLE_LINE_INPUT = { submitBehavior: "blurAndSubmit", blurOnSubmit
 // ---------------------------------------------------------------------------------------
 // The large editor's input owns its text
 //
-// The editor is drawn inside the host's modal. On phones that is a bottom sheet whose
-// content reaches the screen through a portal, one step after the form renders. A
+// The editor was first drawn inside the host's modal, which on phones is a bottom sheet
+// whose content reaches the screen through a portal, one step after the form renders.
+// Phones now use a native page, and the input stays uncontrolled in every container. A
 // controlled input there is handed the text of a moment ago while the user types, which
 // breaks an IME composition (a Korean final consonant is dropped) and makes the cursor
 // stutter on delete. So the editor's input is uncontrolled: it keeps what the user types,
