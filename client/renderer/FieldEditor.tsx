@@ -41,7 +41,12 @@
  * (`KeyboardAvoidingView`). On Android the page is drawn under the status and navigation bars
  * and the window is not resized for the keyboard (the app is edge-to-edge, and its keyboard
  * library sets every `Modal` window to `adjustNothing`), so the page pads itself: the status
- * bar's height on top, the navigation bar and the keyboard at the bottom (`pageBottomPadding`).
+ * bar's height on top, and at the bottom the distance from its measured bottom edge to the
+ * keyboard's top edge (`phoneBottomOffset`), or the navigation bar while no keyboard shows.
+ *
+ * Focus: both phone containers focus their input when their `Modal` is shown and again while no
+ * keyboard came up (`useTypingFocus`): Android shows a `Modal`'s window unfocusable first, so the
+ * keyboard asked for by `autoFocus`, and at times by a focus on `onShow`, is refused.
  */
 import { Modal, ScrollView, TextInput } from "@getpaseo/plugin/client/ui";
 import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
@@ -58,6 +63,7 @@ import {
   StatusBar,
   StyleSheet,
   Text,
+  TurboModuleRegistry,
   View,
   useWindowDimensions,
   type TextInput as NativeTextInput,
@@ -89,19 +95,22 @@ import {
   hostKeyboardHeight,
   lengthLimit,
   maskedText,
+  KEYBOARD_HIDDEN,
   navigationBarInset,
   noteEditorEdit,
   noteModelText,
-  pageBottomPadding,
+  phoneBottomOffset,
   SINGLE_LINE_INPUT,
   sessionVariant,
   startEditorEcho,
+  TYPING_FOCUS_RETRY_MS,
   valueToStore,
   type EditorEcho,
   type EditorSession,
   type EditorHeader,
   type EditorView,
   type FieldInfo,
+  type KeyboardInset,
 } from "../components/text-field-logic";
 import { otherEditorBridge } from "../state/other-editor-bridge";
 import type { FieldEditorState } from "../state/useFieldEditor";
@@ -139,38 +148,69 @@ function useKeyboardHeight(): number {
 }
 
 /**
- * Height of the on-screen keyboard over the Android editor page. The page is a `Modal`, a
+ * Whether the host's keyboard library counts the navigation bar in its keyboard height: it does
+ * when the app is edge-to-edge (its `KeyboardProvider` then makes the bar translucent and
+ * subtracts nothing). Read as the library reads it (react-native-is-edge-to-edge); an app whose
+ * edge-to-edge cannot be read is taken as edge-to-edge, as React Native makes every app now.
+ */
+function hostCountsNavigationBar(): boolean {
+  try {
+    if (TurboModuleRegistry.get("RNEdgeToEdge") != null) return true;
+    const info = TurboModuleRegistry.get<{ getConstants?: () => { isEdgeToEdge?: boolean } } & import("react-native").TurboModule>("DeviceInfo");
+    const flag = info?.getConstants?.().isEdgeToEdge;
+    return flag !== false;
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * The on-screen keyboard over an Android editor `Modal`, as `KeyboardInset`s. The `Modal` is a
  * window of its own: React Native's `Keyboard` reads the app's main window and may not see a
  * keyboard raised for it, while the host's keyboard library follows that window too
  * (`HOST_KEYBOARD_SHOW_EVENTS`). Once the library has spoken, `Keyboard` is ignored, so a late
  * "hidden" from the main window (it loses the keyboard to the page) cannot undo a "shown".
+ * Each source says whether its height counts the navigation bar (`KeyboardInset`). The last
+ * reading is kept (`latestPhoneKeyboard`): a frame mounted while the keyboard is up (the docked
+ * input expanded to the page, in the same window) starts from it.
  */
-function usePageKeyboardHeight(): number {
-  const [height, setHeight] = useState(0);
-  useEffect(() => {
-    const host = { heard: false };
-    const fromKeyboard = (next: number) => {
-      if (!host.heard) setHeight(next);
-    };
-    const fromHost = (next: number) => {
-      host.heard = true;
-      setHeight(next);
-    };
-    const subscriptions = [
-      Keyboard.addListener("keyboardDidShow", (event) => fromKeyboard(event?.endCoordinates?.height ?? 0)),
-      Keyboard.addListener("keyboardDidHide", () => fromKeyboard(0)),
-      ...HOST_KEYBOARD_SHOW_EVENTS.map((name) => DeviceEventEmitter.addListener(name, (event: unknown) => fromHost(hostKeyboardHeight(event)))),
-      ...HOST_KEYBOARD_HIDE_EVENTS.map((name) => DeviceEventEmitter.addListener(name, () => fromHost(0))),
-    ];
-    return () => {
-      for (const subscription of subscriptions) subscription.remove();
-    };
-  }, []);
-  return height;
+function subscribePhoneKeyboard(onChange: (keyboard: KeyboardInset) => void): () => void {
+  const host = { heard: false };
+  const counted = hostCountsNavigationBar();
+  const report = (keyboard: KeyboardInset) => {
+    latestPhoneKeyboard = keyboard;
+    onChange(keyboard);
+  };
+  const fromKeyboard = (height: number) => {
+    if (!host.heard) report({ height, includesNavigationBar: false });
+  };
+  const fromHost = (height: number) => {
+    host.heard = true;
+    report({ height, includesNavigationBar: counted });
+  };
+  const subscriptions = [
+    Keyboard.addListener("keyboardDidShow", (event) => fromKeyboard(event?.endCoordinates?.height ?? 0)),
+    Keyboard.addListener("keyboardDidHide", () => fromKeyboard(0)),
+    ...HOST_KEYBOARD_SHOW_EVENTS.map((name) => DeviceEventEmitter.addListener(name, (event: unknown) => fromHost(hostKeyboardHeight(event)))),
+    ...HOST_KEYBOARD_HIDE_EVENTS.map((name) => DeviceEventEmitter.addListener(name, () => fromHost(0))),
+  ];
+  return () => {
+    for (const subscription of subscriptions) subscription.remove();
+  };
+}
+
+/** The last keyboard reported over an editor `Modal`; hidden again once one closes. */
+let latestPhoneKeyboard: KeyboardInset = KEYBOARD_HIDDEN;
+
+/** The keyboard over the Android editor page and docked input (`subscribePhoneKeyboard`). */
+function usePageKeyboard(): KeyboardInset {
+  const [keyboard, setKeyboard] = useState<KeyboardInset>(() => latestPhoneKeyboard);
+  useEffect(() => subscribePhoneKeyboard(setKeyboard), []);
+  return keyboard;
 }
 
 /** The keyboard's height over the phone page: Android reads the page's own window, iOS the app's. */
-const usePhoneKeyboardHeight = Platform.OS === "android" ? usePageKeyboardHeight : useKeyboardHeight;
+const usePhoneKeyboardHeight = Platform.OS === "android" ? () => usePageKeyboard().height : useKeyboardHeight;
 
 function EditorBody({
   session,
@@ -470,14 +510,64 @@ function DoneButton({ editable, onPress, alignSelf }: { editable: boolean; onPre
 const PAGE_ORIENTATIONS = ["portrait", "portrait-upside-down", "landscape", "landscape-left", "landscape-right"] as const;
 
 /**
- * Android may not raise the keyboard for an input focused before a `Modal`'s window has focus;
- * focus it again once the window is shown (a focused input ignores a second focus).
+ * Focuses the input of a phone editor whose `Modal` was just shown, so one tap opens the keyboard.
+ * Android creates a `Modal`'s window unfocusable and shows it before it may take focus
+ * (`ReactModalHostView`); the input's `autoFocus` asks for the keyboard while it is attached, and
+ * the input method refuses a window without focus. The window gains it shortly after `onShow`, so
+ * the input is focused on `onShow` (blurred first: a focused input ignores a second focus) and
+ * again at `TYPING_FOCUS_RETRY_MS` while no keyboard has shown up. Each attempt reads the ref
+ * then, so an input mounted after `onShow` is still found. Returns the cancel.
  */
-function focusWhenShown(inputRef: RefObject<NativeTextInput | null>): void {
-  const input = inputRef.current;
-  if (!input) return;
-  if (Platform.OS === "android" && input.isFocused()) input.blur();
-  input.focus();
+function startTypingFocus(inputRef: RefObject<NativeTextInput | null>): () => void {
+  const attempt = () => {
+    const input = inputRef.current;
+    if (!input) return;
+    if (Platform.OS === "android" && input.isFocused()) input.blur();
+    input.focus();
+  };
+  attempt();
+  if (Platform.OS !== "android") return () => {};
+  let shown = false;
+  const stop = subscribePhoneKeyboard((keyboard) => {
+    if (keyboard.height > 0) shown = true;
+  });
+  const timers = TYPING_FOCUS_RETRY_MS.map((delay) =>
+    setTimeout(() => {
+      if (!shown && !Keyboard.isVisible()) attempt();
+    }, delay),
+  );
+  return () => {
+    stop();
+    for (const timer of timers) clearTimeout(timer);
+  };
+}
+
+/**
+ * `onShow` of a phone editor's `Modal` (`startTypingFocus`), stopped when it closes or unmounts.
+ * A `Modal` that closes takes its keyboard with it (`latestPhoneKeyboard`).
+ */
+function useTypingFocus(inputRef: RefObject<NativeTextInput | null>, open: boolean): () => void {
+  const cancel = useRef<(() => void) | null>(null);
+  const wasOpen = useRef(open);
+  useEffect(() => {
+    const closed = wasOpen.current && !open;
+    wasOpen.current = open;
+    if (open) return;
+    cancel.current?.();
+    cancel.current = null;
+    if (closed) latestPhoneKeyboard = KEYBOARD_HIDDEN;
+  }, [open]);
+  useEffect(
+    () => () => {
+      cancel.current?.();
+      cancel.current = null;
+    },
+    [],
+  );
+  return () => {
+    cancel.current?.();
+    cancel.current = startTypingFocus(inputRef);
+  };
 }
 
 /**
@@ -510,6 +600,7 @@ function EditorPage({
   const { theme, t } = context;
   const { height: windowHeight } = useWindowDimensions();
   const keyboard = usePhoneKeyboardHeight();
+  const focusOnShow = useTypingFocus(inputRef, open && !inDock);
   // The title and the context are cut to one line each; a tap opens all of it in a panel over the page.
   const [expanded, setExpanded] = useState(false);
   const [barHeight, setBarHeight] = useState(0);
@@ -593,9 +684,10 @@ function EditorPage({
       animationType="slide"
       presentationStyle="fullScreen"
       statusBarTranslucent
+      navigationBarTranslucent
       supportedOrientations={[...PAGE_ORIENTATIONS]}
       onRequestClose={() => (expanded ? setExpanded(false) : close())}
-      onShow={() => focusWhenShown(inputRef)}
+      onShow={focusOnShow}
     >
       <RenderContext.Provider value={context}>{page}</RenderContext.Provider>
     </NativeModal>
@@ -621,8 +713,12 @@ function PhoneFrame({ background, children }: { background: string; children: Re
   );
 }
 
-/** The chat under the docked input dims, as under the page's title panel. */
-const DOCK_BACKDROP = "rgba(0,0,0,0.35)";
+/**
+ * The chat under the docked input dims. Darker than the page's title panel: the host moves the
+ * chat and its composer up with the keyboard behind the card (its keyboard library reports the
+ * `Modal`'s keyboard to the app), and that composer must not read as a second input.
+ */
+const DOCK_BACKDROP = "rgba(0,0,0,0.5)";
 
 /**
  * The phone's docked input: React Native's own `Modal`, transparent and fading in, over the
@@ -661,6 +757,7 @@ function EditorDock({
   children: ReactNode;
 }) {
   const { theme, t } = context;
+  const focusOnShow = useTypingFocus(inputRef, open);
   const close = () => {
     Keyboard.dismiss();
     onClose();
@@ -713,9 +810,10 @@ function EditorDock({
       transparent
       animationType="fade"
       statusBarTranslucent
+      navigationBarTranslucent
       supportedOrientations={[...PAGE_ORIENTATIONS]}
       onRequestClose={() => (back.current && expanded ? back.current() : close())}
-      onShow={() => focusWhenShown(inputRef)}
+      onShow={focusOnShow}
     >
       <RenderContext.Provider value={context}>
         {expanded ? (
@@ -737,26 +835,34 @@ function EditorDock({
 }
 
 /**
- * The Android page pads itself (see the file comment): the status bar's height on top, the
- * navigation bar and the keyboard at the bottom, minus what a window that shrank for the
- * keyboard already gave back (`pageBottomPadding`).
+ * The Android page pads itself (see the file comment): the status bar's height on top, and at the
+ * bottom `phoneBottomOffset` from measured geometry: its own frame (the `Modal`'s root, drawn
+ * under both system bars so it fills the window) and the keyboard's top edge in that window.
+ * The window's height is the lowest bottom edge the root has had at this width (it fills the
+ * window until a window that resizes for the keyboard shrinks it), so neither the order of the
+ * keyboard's event and the layout nor a turn of the device misleads it.
  */
 function AndroidPage({ background, children }: { background: string; children: ReactNode }) {
-  const keyboard = usePageKeyboardHeight();
-  const { height: windowHeight } = useWindowDimensions();
-  const inset = navigationBarInset(Dimensions.get("screen").height, windowHeight);
-  const [height, setHeight] = useState(0);
-  // The page's height while no keyboard shows.
-  const rest = useRef(0);
-  if (keyboard === 0 && height > 0) rest.current = height;
+  const keyboard = usePageKeyboard();
+  const { height: windowHeight, width: windowWidth } = useWindowDimensions();
+  const screen = Dimensions.get("screen");
+  const navigationBar = navigationBarInset(screen.height, windowHeight, screen.width, windowWidth);
+  const [frame, setFrame] = useState({ bottom: 0, width: 0 });
+  // The root's frame while it filled the window: the window's height.
+  const rest = useRef({ bottom: 0, width: 0 });
+  if (frame.bottom > 0 && (frame.width !== rest.current.width || frame.bottom > rest.current.bottom)) rest.current = frame;
+  const offset = phoneBottomOffset({ windowHeight: rest.current.bottom, rootBottom: frame.bottom, navigationBar }, keyboard);
   return (
     <View
-      onLayout={(event) => setHeight(event.nativeEvent.layout.height)}
+      onLayout={(event) => {
+        const { y, height, width } = event.nativeEvent.layout;
+        setFrame((previous) => (previous.bottom === y + height && previous.width === width ? previous : { bottom: y + height, width }));
+      }}
       style={{
         flex: 1,
         backgroundColor: background,
         paddingTop: StatusBar.currentHeight ?? 0,
-        paddingBottom: pageBottomPadding(keyboard, rest.current, height, inset),
+        paddingBottom: offset,
       }}
     >
       {children}

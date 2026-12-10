@@ -25,6 +25,7 @@ import {
   READ_ONLY_REMOVED,
   sessionVariant,
   editorView,
+  TYPING_FOCUS_RETRY_MS,
   type FieldSnapshot,
 } from "../client/components/text-field-logic";
 import { en, ko } from "./helpers/translate";
@@ -205,7 +206,9 @@ describe("phone input rule: the docked input", () => {
     expect(modal).toContain('animationType="fade"');
     expect(modal).toContain("statusBarTranslucent");
     expect(modal).toContain("onRequestClose={() => (back.current && expanded ? back.current() : close())}");
-    expect(modal).toContain("onShow={() => focusWhenShown(inputRef)}");
+    expect(modal).toContain("navigationBarTranslucent");
+    expect(modal).toContain("onShow={focusOnShow}");
+    expect(dock).toContain("const focusOnShow = useTypingFocus(inputRef, open);");
     // The dimmed chat is "Done"; the card follows the keyboard with the page's own frame.
     expect(dock).toContain('<PhoneFrame background="transparent">');
     expect(dock).toMatch(/<Pressable accessible=\{false\} importantForAccessibility="no" onPress=\{close\} style=\{\{ flex: 1 \}\} \/>/);
@@ -216,7 +219,7 @@ describe("phone input rule: the docked input", () => {
     expect(dock).toContain("inDock={{ back }}");
     // The page and the dock share the keyboard frame; there is one Android page padding.
     expect(editorSource.match(/function AndroidPage\(/g)).toHaveLength(1);
-    expect(editorSource.match(/function usePageKeyboardHeight\(/g)).toHaveLength(1);
+    expect(editorSource.match(/function usePageKeyboard\(/g)).toHaveLength(1);
     expect(editorSource.match(/<KeyboardAvoidingView\b/g)).toHaveLength(1);
   });
 
@@ -247,5 +250,28 @@ describe("phone input rule: the docked input", () => {
     expect(web).toContain("<Modal.Content scrollable={false}");
     expect(web).toMatch(/<EditorBody [^>]*page=\{false\} \/>/);
     expect(web).not.toContain("dock");
+  });
+});
+
+describe("phone input rule: one tap opens the keyboard", () => {
+  it("focuses on onShow, then again while no keyboard came up, with one helper for the page and the dock", () => {
+    const focus = between(editorSource, "function startTypingFocus(", "function useTypingFocus(");
+    // Each attempt reads the ref then, and blurs a focused input first (a second focus is ignored).
+    expect(focus).toMatch(/const attempt = \(\) => \{\s*const input = inputRef\.current;\s*if \(!input\) return;\s*if \(Platform\.OS === "android" && input\.isFocused\(\)\) input\.blur\(\);\s*input\.focus\(\);/);
+    // Android: retried while neither source reported a keyboard; stopped on close.
+    expect(focus).toContain("const stop = subscribePhoneKeyboard((keyboard) => {");
+    expect(focus).toContain("if (!shown && !Keyboard.isVisible()) attempt();");
+    expect(TYPING_FOCUS_RETRY_MS.length).toBeGreaterThanOrEqual(1);
+    expect([...TYPING_FOCUS_RETRY_MS].every((delay, index, all) => delay > 0 && (index === 0 || delay > (all[index - 1] ?? 0)))).toBe(true);
+    const hook = between(editorSource, "function useTypingFocus(", "function EditorPage(");
+    expect(hook).toContain("cancel.current = startTypingFocus(inputRef);");
+    expect(hook).toContain("if (closed) latestPhoneKeyboard = KEYBOARD_HIDDEN;");
+    // The previous one-shot refocus is gone; every native editor Modal uses the helper.
+    expect(editorSource).not.toContain("focusWhenShown");
+    expect(editorSource.match(/onShow=\{focusOnShow\}/g)).toHaveLength(2);
+  });
+
+  it("dims the chat behind the dock enough to hide the composer the host moves up with the keyboard", () => {
+    expect(editorSource).toContain('const DOCK_BACKDROP = "rgba(0,0,0,0.5)";');
   });
 });

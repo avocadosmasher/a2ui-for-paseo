@@ -215,29 +215,79 @@ export const ANDROID_NAV_FALLBACK = 48;
 const ANDROID_NAV_MAX = 64;
 
 /**
- * Room the editor page leaves at the bottom on Android for the navigation bar. The page is
- * drawn under the system bars (React Native's `Modal` is edge-to-edge once the app is), and
- * React Native reports no bottom inset: where the window is shorter than the screen by a
- * bar's height that is it, else the 3-button bar's height, so a guess errs by a small gap
- * rather than by text under the bar.
+ * Height of Android's navigation bar at the bottom of the editor's window. React Native reports
+ * no bottom inset: where the window is shorter than the screen by a bar's height that is it;
+ * where it is narrower by one and as tall, the bar sits at a side (landscape) and takes nothing
+ * at the bottom; else the 3-button bar's height. Only the keyboard-less padding and a keyboard
+ * height that leaves the bar out use it (`phoneBottomOffset`): with the keyboard up the
+ * keyboard's own height places the card.
  */
-export function navigationBarInset(screenHeight: number, windowHeight: number): number {
+export function navigationBarInset(screenHeight: number, windowHeight: number, screenWidth?: number, windowWidth?: number): number {
   const gap = screenHeight - windowHeight;
-  return Number.isFinite(gap) && gap > 0 && gap <= ANDROID_NAV_MAX ? Math.round(gap) : ANDROID_NAV_FALLBACK;
+  if (Number.isFinite(gap) && gap > 0 && gap <= ANDROID_NAV_MAX) return Math.round(gap);
+  const side = screenWidth !== undefined && windowWidth !== undefined ? screenWidth - windowWidth : Number.NaN;
+  if (gap === 0 && Number.isFinite(side) && side > 0 && side <= ANDROID_NAV_MAX) return 0;
+  return ANDROID_NAV_FALLBACK;
 }
 
 /**
- * Bottom padding of the editor page on Android: the navigation bar's inset, plus the part of
- * the keyboard the window has not already made room for. `restHeight` is the page's height
- * while no keyboard showed, `height` its height now: a window that shrinks for the keyboard
- * (`adjustResize` honoured) leaves nothing to add, one that does not (edge-to-edge, or the
- * keyboard library's `adjustNothing`) leaves the whole keyboard.
+ * The keyboard as an event reports it: how far its top edge is above the bottom edge of the
+ * window that measured it (pt; 0 when it is hidden), and whether that distance counts the
+ * navigation bar the keyboard covers. React Native's `Keyboard` leaves the bar out (its
+ * Android height is the IME inset minus the system bars' bottom inset); the host's keyboard
+ * library counts it when the app is edge-to-edge (it subtracts the bar only for an opaque one).
  */
-export function pageBottomPadding(keyboardHeight: number, restHeight: number, height: number, inset: number): number {
-  const keyboard = Number.isFinite(keyboardHeight) && keyboardHeight > 0 ? keyboardHeight : 0;
-  const shrunk = restHeight > 0 && height > 0 && restHeight > height ? restHeight - height : 0;
-  return Math.max(0, inset) + Math.max(0, keyboard - shrunk);
+export interface KeyboardInset {
+  height: number;
+  includesNavigationBar: boolean;
 }
+
+export const KEYBOARD_HIDDEN: KeyboardInset = { height: 0, includesNavigationBar: true };
+
+/** Where the editor's native `Modal` root sits, measured, in its window's coordinates (pt). */
+export interface PhoneFrameGeometry {
+  /** The window's height: the root's bottom edge while it filled the window (no keyboard). */
+  windowHeight: number;
+  /** The root's bottom edge now: shorter than the window when the window made room for the keyboard. */
+  rootBottom: number;
+  /** The navigation bar's height at the window's bottom (`navigationBarInset`). */
+  navigationBar: number;
+}
+
+function finiteOrZero(value: number): number {
+  return Number.isFinite(value) && value > 0 ? value : 0;
+}
+
+/** The keyboard's top edge in the window's coordinates, or null while it is hidden. */
+export function keyboardTopInWindow(windowHeight: number, keyboard: KeyboardInset, navigationBar: number): number | null {
+  const height = finiteOrZero(keyboard.height);
+  if (height === 0) return null;
+  return finiteOrZero(windowHeight) - height - (keyboard.includesNavigationBar ? 0 : finiteOrZero(navigationBar));
+}
+
+/**
+ * The bottom padding that puts the editor's content (the page's footer, the docked card) on the
+ * keyboard's top edge: the root's bottom minus the keyboard's top, both measured in the window,
+ * never below 0. Right whether or not the window shrank for the keyboard (the root's bottom
+ * moves with it), whatever the navigation bar is (gesture handle, 3 buttons, at a side) and
+ * however tall the keyboard is (a suggestion strip is part of it). Without a keyboard: what of
+ * the navigation bar lies inside the root. Not measured yet (0): the root is taken as filling the
+ * window, so the keyboard's height alone.
+ */
+export function phoneBottomOffset(frame: PhoneFrameGeometry, keyboard: KeyboardInset): number {
+  const rootBottom = finiteOrZero(frame.rootBottom);
+  const windowHeight = Math.max(finiteOrZero(frame.windowHeight), rootBottom);
+  const top = keyboardTopInWindow(windowHeight, keyboard, frame.navigationBar);
+  if (top === null) return Math.max(0, finiteOrZero(frame.navigationBar) - (windowHeight - rootBottom));
+  return Math.max(0, rootBottom - top);
+}
+
+/**
+ * When the phone editor focuses its input again after its `Modal` is shown, while no keyboard
+ * has shown up: Android raises none for an input focused before the window has focus, and the
+ * window gains it some time after `onShow`.
+ */
+export const TYPING_FOCUS_RETRY_MS = [250, 700] as const;
 
 /**
  * Keyboard events of the host app's keyboard library (react-native-keyboard-controller,
@@ -248,7 +298,12 @@ export function pageBottomPadding(keyboardHeight: number, restHeight: number, he
 export const HOST_KEYBOARD_SHOW_EVENTS = ["KeyboardController::keyboardWillShow", "KeyboardController::keyboardDidShow"] as const;
 export const HOST_KEYBOARD_HIDE_EVENTS = ["KeyboardController::keyboardWillHide", "KeyboardController::keyboardDidHide"] as const;
 
-/** The keyboard height (pt, above the navigation bar) in such an event; 0 when it carries none. */
+/**
+ * The keyboard's height (pt) in such an event, 0 when it carries none: the IME's inset from the
+ * bottom of the window it follows, the navigation bar included unless the library was told the
+ * bar is opaque (`KeyboardAnimationCallback.getCurrentKeyboardHeight`; edge-to-edge apps make it
+ * translucent). See `KeyboardInset`.
+ */
 export function hostKeyboardHeight(event: unknown): number {
   const height = event !== null && typeof event === "object" ? (event as { height?: unknown }).height : undefined;
   return typeof height === "number" && Number.isFinite(height) && height > 0 ? height : 0;

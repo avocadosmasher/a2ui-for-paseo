@@ -1179,7 +1179,8 @@ or placeholder, a dot per character for a password, greyed and inert when the fi
 typed in; a button named by the field and its value, hint "Opens the editor"). The press opens the
 form's editor (`editorContainerFor`): a `longText` the full-screen page; a `shortText`, `number`,
 `obscured` or the free-text row the docked input (`EditorDock`): a transparent React Native
-`Modal` that fades in over the dimmed chat, with a card right above the keyboard holding the
+`Modal` that fades in over the dimmed chat (50 % black: the host moves the chat and its composer
+up with the keyboard behind it), with a card on the keyboard's top edge holding the
 field's name (one line), a one-line input with the field's keyboard (`editorKeyboard`) and "Done",
 and the check messages and counter. A tap on the dimmed chat, Android's back and Return are
 "Done"; the expand icon (`shortText` and the free-text row only, `dockExpandable`) draws the page
@@ -1268,16 +1269,34 @@ warning colour from 90 % of the limit, the danger colour above it. A `regex` lim
     app sets `edgeToEdgeEnabled`; RN then forces `statusBarTranslucent` and
     `navigationBarTranslucent`), and the app's keyboard library
     (react-native-keyboard-controller) sets every `Modal` window to `adjustNothing`. So the
-    page pads itself: `StatusBar.currentHeight` on top; at the bottom the navigation bar
-    (`navigationBarInset`: the screen − window gap when it looks like a bar, else 48 pt, the
-    3-button bar, so a wrong guess leaves a gap rather than hiding text) plus the keyboard,
-    minus whatever the window shrank by (`pageBottomPadding`, for a host whose window does
-    resize). The keyboard's height comes from React Native's `Keyboard`, which reads the
-    app's main window and may miss a keyboard raised for the page's own window, and from the
-    keyboard library's `KeyboardController::keyboard*` events on the device event emitter,
-    which follow that window; once those are heard, `Keyboard` is ignored. The input is
-    focused again when the page is shown, since Android may not raise the keyboard for an
-    input focused before its window had focus.
+    page pads itself: `StatusBar.currentHeight` on top; at the bottom the distance from its
+    own measured bottom edge to the keyboard's top edge in the same window
+    (`phoneBottomOffset`). Both editor `Modal`s set `statusBarTranslucent` and
+    `navigationBarTranslucent`, so their root fills the window; the root's `onLayout` gives
+    its bottom edge, and the window's height is the lowest bottom edge it has had at that
+    width (a window that does resize for the keyboard shrinks the root, and nothing more is
+    added). The keyboard's top edge is the window's height minus the keyboard's height, and
+    each source says whether that height counts the navigation bar under the keyboard
+    (`KeyboardInset`): the keyboard library's `KeyboardController::keyboard*` events (on the
+    device event emitter, following the `Modal`'s own window) count it when the app is
+    edge-to-edge (`KeyboardAnimationCallback.getCurrentKeyboardHeight` subtracts the bar only
+    when it is opaque, and `KeyboardProvider` makes it translucent on edge-to-edge apps; read
+    here as the library reads it, `hostCountsNavigationBar`); React Native's `Keyboard` does
+    not (its Android height is the IME inset minus the system bars). Adding a guessed bar to
+    the library's height is what left the docked card one bar (48 dp) above a Samsung's
+    keyboard. Once the library is heard, `Keyboard` (the app's main window) is ignored. The
+    navigation bar is still guessed (`navigationBarInset`: the screen - window gap when it
+    looks like a bar, 0 when the window is narrower instead (a bar at a side), else 48 pt),
+    but only for the padding without a keyboard and for a height that leaves the bar out.
+    A suggestion strip is part of the keyboard's height and needs nothing of its own.
+  - Focus, page and docked input alike (`useTypingFocus`): React Native's Android `Modal`
+    creates its window with `FLAG_NOT_FOCUSABLE`, shows it, and clears the flag afterwards
+    (`ReactModalHostView`); the input's `autoFocus` runs as it is attached
+    (`ReactEditText.onAttachedToWindow` -> `showSoftInput`), before the window has focus, so
+    the input method shows nothing and a second tap was needed. `onShow` comes before the
+    window gains focus too. So the input is focused on `onShow` (blurred first: a focused
+    input ignores a second focus) and again after `TYPING_FOCUS_RETRY_MS` while neither
+    keyboard source reported a keyboard; the attempts stop when the `Modal` closes.
 - iOS and Android, a press on a one-line field: the docked input (see "Phone input rule" above),
   sharing this page's frame and keyboard handling.
 
