@@ -1,5 +1,9 @@
-/** Basic catalog `TextField` (shortText, longText, number, obscured). Uses Paseo's
- * TextInput so the on-screen keyboard can raise the field on phones.
+/** Basic catalog `TextField` (shortText, longText, number, obscured). On the web it is an
+ * inline input (Paseo's TextInput). On a phone (iOS, Android) it never takes the keyboard: it
+ * is a press target that looks like the field (`./PressField.tsx`) and opens the form's editor,
+ * the docked input above the keyboard for `shortText`, `number` and `obscured`, the full-screen
+ * page for `longText` (`editorContainerFor`). Paseo moves the whole chat up for the keyboard
+ * without scrolling it, so an inline input low on the screen ended up behind the header.
  *
  * `number` and `obscured` are one fixed line. `shortText` and `longText` grow with their
  * content up to a cap (then scroll inside), show a character counter when their `@checks`
@@ -16,11 +20,14 @@ import { CHECKS_KEY } from "../../shared/a2ui/spec";
 import { evaluateSafe, evaluateString } from "../../shared/eval/evaluate";
 import { useRenderContext, useSelectableText } from "../renderer/context";
 import { FONT_BODY, FONT_CAPTION, MIN_TOUCH, leafMargin } from "../renderer/styles";
+import { PressField } from "./PressField";
 import { boundPath, CheckMessages, FieldFooter, SafeIcon, useFailingChecks, useInputName, useShownLabel } from "./shared";
 import {
   counterOf,
   growthMode,
+  inlineFieldMode,
   inlineHeights,
+  inlineMaxLines,
   isGrowing,
   lengthLimit,
   mirrorText,
@@ -33,6 +40,9 @@ import {
 } from "./text-field-logic";
 import type { ComponentProps } from "./types";
 
+/** Phones: the field is pressed, never typed into inline (see the file comment). */
+const PRESS = inlineFieldMode(Platform.OS) === "press";
+
 export function TextFieldComponent(props: ComponentProps) {
   const variant = variantOf(props.def.variant);
   return isGrowing(variant) ? <GrowingTextField {...props} variant={variant} /> : <FixedTextField {...props} variant={variant} />;
@@ -40,7 +50,7 @@ export function TextFieldComponent(props: ComponentProps) {
 
 /** `number` and `obscured`: one 44 pt line, as before. */
 function FixedTextField({ def, scope, a11y, variant }: ComponentProps & { variant: "number" | "obscured" }) {
-  const { theme, layout, locked, setValue, showAllErrors, touchedPaths } = useRenderContext();
+  const { theme, layout, locked, setValue, showAllErrors, touchedPaths, openEditor } = useRenderContext();
   const label = evaluateString(def.label, scope).value;
   const value = evaluateString(def.value, scope).value;
   const placeholder = def.placeholder !== undefined ? evaluateString(def.placeholder, scope).value : undefined;
@@ -57,6 +67,19 @@ function FixedTextField({ def, scope, a11y, variant }: ComponentProps & { varian
       {shown ? (
         <Text selectable={selectable} style={{ color: theme.colors.foregroundMuted, fontSize: FONT_CAPTION, marginBottom: 4 }}>{shown}</Text>
       ) : null}
+      {PRESS ? (
+        // Phones: the docked input, with this field's keyboard.
+        <PressField
+          name={a11y.label ?? inputName}
+          value={value}
+          placeholder={placeholder}
+          masked={variant === "obscured"}
+          editable={editable}
+          invalid={showErrors && failures.length > 0}
+          lines={1}
+          onPress={() => openEditor({ componentId: def.id, scopePath: scope.scopePath, indexStack: scope.indexStack })}
+        />
+      ) : (
       <TextInput
         value={value}
         // An obscured input says so with every edit: the server must never word its value as text.
@@ -83,6 +106,7 @@ function FixedTextField({ def, scope, a11y, variant }: ComponentProps & { varian
           fontSize: FONT_BODY,
         }}
       />
+      )}
       <CheckMessages failures={failures} visible={showErrors} />
     </View>
   );
@@ -138,6 +162,21 @@ function GrowingTextField({ def, scope, a11y, variant }: ComponentProps & { vari
         <Text selectable={selectable} style={{ color: theme.colors.foregroundMuted, fontSize: FONT_CAPTION, marginBottom: 4 }}>{shown}</Text>
       ) : null}
       <View>
+        {PRESS ? (
+          // Phones: the docked input for a `shortText`, the full-screen page for a `longText`.
+          <PressField
+            name={name}
+            value={value}
+            placeholder={placeholder}
+            editable={editable}
+            invalid={showErrors && failures.length > 0}
+            lines={inlineMaxLines(layout.compact)}
+            minHeight={heights.min}
+            maxHeight={heights.max}
+            paddingRight={MIN_TOUCH}
+            onPress={() => openEditor({ componentId: def.id, scopePath: scope.scopePath, indexStack: scope.indexStack })}
+          />
+        ) : (
         <View
           style={{
             minHeight: heights.min,
@@ -183,11 +222,13 @@ function GrowingTextField({ def, scope, a11y, variant }: ComponentProps & { vari
             ]}
           />
         </View>
+        )}
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={t(editable ? "field.expand" : "field.read", { name: name || t("field.unnamed") })}
           accessibilityHint={editable ? t("field.expandHint") : t("field.readHint")}
-          onPress={() => openEditor({ componentId: def.id, scopePath: scope.scopePath, indexStack: scope.indexStack })}
+          // The large editor: the full-screen page on a phone, also for a `shortText`.
+          onPress={() => openEditor({ componentId: def.id, scopePath: scope.scopePath, indexStack: scope.indexStack, large: true })}
           style={({ pressed }) => ({
             position: "absolute",
             top: 0,

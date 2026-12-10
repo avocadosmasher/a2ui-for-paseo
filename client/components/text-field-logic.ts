@@ -138,6 +138,77 @@ export function editorContainer(platform: string): "page" | "dialog" {
   return platform === "ios" || platform === "android" ? "page" : "dialog";
 }
 
+// ---------------------------------------------------------------------------------------
+// Phones: typing happens in a surface the plugin owns
+//
+// When the keyboard opens on a phone, Paseo moves the whole conversation up by the keyboard's
+// height without resizing or scrolling the list, and the SDK gives a plugin no way to scroll
+// the timeline: an inline input in the lower half of the screen ends up behind the header.
+// So on iOS and Android no inline field takes the keyboard. It is drawn as a press target that
+// opens the form's editor, in one of two containers of its own (`editorContainerFor`).
+
+/** Whether an inline field is typed into (`type`, the web) or opens the editor when pressed (`press`, phones). */
+export function inlineFieldMode(platform: string): "type" | "press" {
+  return platform === "ios" || platform === "android" ? "press" : "type";
+}
+
+/**
+ * The container of one editor session.
+ * - `dialog`: the web, whatever the field (the host's dialog, opened by an expand button only).
+ * - `page`: the phone's full-screen page, for a `longText` and for any field opened with its
+ *   expand button (`large`).
+ * - `dock`: the phone's docked input, a one-line input on a card right above the keyboard, for a
+ *   press on a `shortText`, `number` or `obscured` field or on the free-text row of an
+ *   `OpenChoicePicker` (`other`).
+ */
+export function editorContainerFor(platform: string, variant: TextVariant, options: { other?: boolean; large?: boolean } = {}): "dialog" | "page" | "dock" {
+  if (editorContainer(platform) === "dialog") return "dialog";
+  if (options.large === true) return "page";
+  if (variant === "longText" && options.other !== true) return "page";
+  return "dock";
+}
+
+/**
+ * Whether the docked input offers to switch to the full-screen page: for the one-line texts that
+ * have an expand button next to the field (`shortText`, the free-text row). A number has no use
+ * for a large editor, and a password cannot be hidden in a multi-line input.
+ */
+export function dockExpandable(variant: TextVariant, other: boolean): boolean {
+  return other || variant === "shortText";
+}
+
+/** Keyboard and input props of a field's one-line input, as the inline field had them. */
+export interface EditorKeyboard {
+  keyboardType: "decimal-pad" | "default";
+  secureTextEntry: boolean;
+  autoCapitalize: "none" | "sentences";
+  autoCorrect: boolean;
+}
+
+export function editorKeyboard(variant: TextVariant): EditorKeyboard {
+  return {
+    keyboardType: variant === "number" ? "decimal-pad" : "default",
+    secureTextEntry: variant === "obscured",
+    autoCapitalize: variant === "obscured" ? "none" : "sentences",
+    autoCorrect: variant !== "obscured",
+  };
+}
+
+/** The variant an editor session edits (absent on a session that never found its field: by its line rule). */
+export function sessionVariant(session: { variant?: TextVariant; singleLine: boolean }): TextVariant {
+  return session.variant ?? (session.singleLine ? "shortText" : "longText");
+}
+
+/** A dot per character (code point, as `length` counts), as a secure input draws a password. */
+export function maskedText(text: string): string {
+  return String.fromCharCode(0x2022).repeat(lengthOf(text));
+}
+
+/** Most lines the phone's press target shows of a growing field before it cuts the text (its box's own maximum). */
+export function inlineMaxLines(compact: boolean): number {
+  return compact ? MAX_LINES_COMPACT : MAX_LINES_WIDE;
+}
+
 /** Bottom inset assumed for Android's navigation bar when it cannot be read: the 3-button bar. */
 export const ANDROID_NAV_FALLBACK = 48;
 /** A larger gap between the screen and the window is not a navigation bar (landscape, split screen). */
@@ -368,6 +439,8 @@ export interface EditorTarget {
    * text typed into the free-text row of an `OpenChoicePicker` (one element of its array).
    */
   kind?: "other";
+  /** Opened by the field's expand button: the full-screen page on a phone, also for a one-line field (`editorContainerFor`). */
+  large?: boolean;
 }
 
 /**
@@ -408,8 +481,10 @@ export interface FieldSnapshot {
   prefixLabel: Label;
   /** The field's own name (`Note`). */
   label: string;
-  /** `shortText`: the value is one line. */
+  /** `shortText`, `number`, `obscured` and the free-text row: the value is one line. */
   singleLine: boolean;
+  /** The TextField's variant (`shortText` for the free-text row); absent where unknown, then read from `singleLine`. */
+  variant?: TextVariant;
   /** Row revision (increments on every agent update). */
   revision: number;
   /**
@@ -438,9 +513,11 @@ export interface FieldInfo {
 
 /**
  * The field `target` names, or null when the form no longer draws it: the component is
- * gone or disconnected, it is no longer a `shortText`/`longText` TextField (or, for the
- * `"other"` kind, an `OpenChoicePicker`), or its list item does not exist any more. The names
- * come from the walk the change log uses.
+ * gone or disconnected, it is no longer a TextField (or, for the `"other"` kind, an
+ * `OpenChoicePicker`), or its list item does not exist any more. The names come from the walk
+ * the change log uses. Every variant is found: on a phone `number` and `obscured` fields are
+ * typed in the docked input too (a field that turns into another kind of variant detaches the
+ * editor: `advanceEditorSession`).
  */
 export function fieldInfoOf(
   components: Record<string, ComponentDef>,
@@ -454,7 +531,6 @@ export function fieldInfoOf(
   const other = target.kind === "other";
   if (other ? def.component !== OPEN_CHOICE_PICKER : def.component !== "TextField") return null;
   const variant = variantOf(def.variant);
-  if (!other && !isGrowing(variant)) return null;
   const name = inputLabel(components, dataModel, functions, target.componentId, target.scopePath);
   if (name === null) return null;
   const scope = createScope(dataModel, functions, { scopePath: target.scopePath, indexStack: [...target.indexStack] });
@@ -465,7 +541,8 @@ export function fieldInfoOf(
     prefix: name.prefix,
     prefixLabel: makeLabel(name.prefixParts),
     label: name.label,
-    singleLine: variant === "shortText",
+    singleLine: variant !== "longText",
+    variant,
     revision,
   };
   if (other) {
@@ -473,6 +550,7 @@ export function fieldInfoOf(
     const optionValues = optionValuesOf(def.options);
     snapshot.text = otherTextOf(evaluateStringList(def.value, scope).value, optionValues);
     snapshot.singleLine = true;
+    snapshot.variant = "shortText";
     snapshot.other = {
       label: def.otherLabel !== undefined ? evaluateString(def.otherLabel, scope).value : "",
       optionValues,
@@ -513,6 +591,7 @@ function sameSnapshot(a: FieldSnapshot, b: FieldSnapshot): boolean {
     a.prefix === b.prefix &&
     a.label === b.label &&
     a.singleLine === b.singleLine &&
+    a.variant === b.variant &&
     a.revision === b.revision
   );
 }
@@ -529,11 +608,19 @@ function sameSnapshot(a: FieldSnapshot, b: FieldSnapshot): boolean {
 export function advanceEditorSession(session: EditorSession, field: FieldSnapshot | null): EditorSession {
   if (session.detached !== null) return session;
   if (field === null) return { ...session, detached: "removed" };
+  // A text that became a number or a password (or back) is no longer the field that was opened:
+  // the editor would show it with the wrong keyboard, or a password in clear.
+  if (!sameEditingKind(sessionVariant(session), sessionVariant(field))) return { ...session, detached: "removed" };
   if (field.path !== session.path) return { ...session, detached: "moved" };
   if (field.identity !== session.identity && (!isHeadingIdentity(session.identity) || !isHeadingIdentity(field.identity) || field.revision !== session.revision)) {
     return { ...session, detached: "moved" };
   }
   return sameSnapshot(session, field) ? session : { ...field, detached: null };
+}
+
+/** `shortText` and `longText` are the same kind of text (a field may switch between them); `number` and `obscured` are each their own. */
+function sameEditingKind(a: TextVariant, b: TextVariant): boolean {
+  return a === b || (isGrowing(a) && isGrowing(b));
 }
 
 export interface EditorView {

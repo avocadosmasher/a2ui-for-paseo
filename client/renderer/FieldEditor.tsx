@@ -8,8 +8,14 @@
  *   opens the full text in a scrolling panel laid over the page, so the input never shrinks. The multiline input is the only scroller and scrolls itself natively. The
  *   host's `Modal` is a bottom sheet on a phone whose content drag moves the sheet, and the SDK
  *   gives a plugin no way to stop that (see "Gestures in the phone sheet" in ARCHITECTURE.md).
+ * - iOS and Android, one-line fields (`EditorDock`): on a phone no inline field takes the
+ *   keyboard (the phone input rule, `inlineFieldMode`); pressing a `shortText`, `number` or
+ *   `obscured` field or the free-text row opens a transparent native `Modal` over the dimmed
+ *   chat with a card right above the keyboard: the name, a one-line input with the field's
+ *   keyboard and "Done", the check messages and counter. Its expand icon draws the page in the
+ *   same window. `editorContainerFor` decides; the container is kept until the editor closes.
  * - Web (the desktop app, browsers): Paseo's `Modal` dialog, whose input scrolls itself.
- * Both draw the same `EditorBody`; only the container differs.
+ * All draw the same `EditorBody` on the same session; only the container differs.
  *
  * It is drawn once per form by `SurfaceView`, not by the field, so it stays open when the
  * agent changes the form underneath it and can say what happened. Every edit is written
@@ -68,9 +74,12 @@ import { echoedOtherText, otherEditorName, otherRowLabel, writeOtherText } from 
 import { FieldFooter, SafeIcon } from "../components/shared";
 import {
   counterOf,
+  dockExpandable,
   EDITOR_MIN_INPUT_HEIGHT,
   editorContainer,
+  editorContainerFor,
   editorHeader,
+  editorKeyboard,
   editorInputBounds,
   editorTitle,
   editorView,
@@ -79,11 +88,13 @@ import {
   headerPanelMaxHeight,
   hostKeyboardHeight,
   lengthLimit,
+  maskedText,
   navigationBarInset,
   noteEditorEdit,
   noteModelText,
   pageBottomPadding,
   SINGLE_LINE_INPUT,
+  sessionVariant,
   startEditorEcho,
   valueToStore,
   type EditorEcho,
@@ -168,6 +179,7 @@ function EditorBody({
   context,
   onDone,
   page,
+  dock = false,
   inputRef,
 }: {
   session: EditorSession;
@@ -181,6 +193,11 @@ function EditorBody({
   onDone(): void;
   /** Drawn on the phone page: the header has "Done", and the input simply fills the page. */
   page: boolean;
+  /**
+   * Drawn in the phone's docked input (with `page`: it is a native `Modal` too): one line, "Done"
+   * next to it, nothing that only explains a large editor. The same session, echo and writes.
+   */
+  dock?: boolean;
   inputRef?: RefObject<NativeTextInput | null>;
 }) {
   const { theme, layout, t, stored, surfaceKey, setValue, showAllErrors, touchedPaths, review, unsavedPaths, resolveConflict, reviewBusy, locked } = useRenderContext();
@@ -188,6 +205,9 @@ function EditorBody({
   const bounds = editorInputBounds(dimensions.height, useKeyboardHeight());
 
   const failures = useMemo(() => (field ? shownChecks(field.def, field.scope) : []), [field]);
+  const variant = sessionVariant(session);
+  // A password is written as the inline `obscured` field writes it, and never shown in clear.
+  const masked = variant === "obscured";
   // A character limit is read from a `length` check on the field's own value; on the free-text row
   // that value is the array, which `length` counts in items, so no limit is stated for the text.
   const limit = useMemo(() => (field && !session.other ? lengthLimit(field.def[CHECKS_KEY], field.def.value, field.scope.scopePath) : null), [field, session.other]);
@@ -217,7 +237,11 @@ function EditorBody({
   const box = { borderRadius: 8, borderWidth: 1, borderColor: theme.colors.border };
   const text = { color: theme.colors.foreground, fontSize: EDITOR_FONT, lineHeight: EDITOR_LINE_HEIGHT };
   // On the page the keyboard is kept clear by the page itself, so the input only fills it.
-  const size = page ? { flex: 1, minHeight: EDITOR_MIN_INPUT_HEIGHT } : { flex: 1, minHeight: bounds.min, maxHeight: bounds.max ?? undefined };
+  const size = dock
+    ? { flex: 1, minHeight: MIN_TOUCH }
+    : page
+      ? { flex: 1, minHeight: EDITOR_MIN_INPUT_HEIGHT }
+      : { flex: 1, minHeight: bounds.min, maxHeight: bounds.max ?? undefined };
 
   // The input owns its text (see the file comment). `mounted` is the text it starts from;
   // a new `key` mounts it again when it has to show a text it did not type.
@@ -237,7 +261,7 @@ function EditorBody({
   arrayNow.current = field && session.other ? evaluateStringList(field.def.value, field.scope).value : [];
   const store = (path: string, value: string) => {
     const other = session.other;
-    if (!other) return setValue(path, value);
+    if (!other) return setValue(path, value, masked ? { masked: true } : undefined);
     if (otherEditorBridge.write(surfaceKey, path, value)) return;
     const next = writeOtherText(arrayNow.current, other.optionValues, other.single, value);
     if (next === null) return;
@@ -268,7 +292,7 @@ function EditorBody({
   const ReadScroller = page ? PageScrollView : ScrollView;
 
   return (
-    <View style={{ flex: 1, minHeight: 0, gap: 8 }}>
+    <View style={dock ? { gap: 8 } : { flex: 1, minHeight: 0, gap: 8 }}>
       {/* The dialog's context line: the item's heading (cut when long) and the field's own name (kept); none when the title says it all. */}
       {page || context === null ? null : (
         <View accessible accessibilityRole="text" accessibilityLabel={t("editor.answering", { name: fullName })} style={{ flexDirection: "row", alignItems: "center" }}>
@@ -284,7 +308,7 @@ function EditorBody({
         </View>
       )}
 
-      {session.singleLine && view.editable ? (
+      {session.singleLine && view.editable && !dock ? (
         // Why Return does not start a new line in this large editor.
         <Text selectable style={small}>
           {t("editor.singleLine")}
@@ -345,7 +369,9 @@ function EditorBody({
       ) : null}
 
       {view.editable ? (
-        // The input scrolls its own text, on the page and in the dialog alike.
+        // The input scrolls its own text, on the page and in the dialog alike. In the dock it is
+        // one line with "Done" beside it (`DockRow`; elsewhere that adds no view).
+        <DockRow dock={dock} done={<DoneButton editable onPress={done} alignSelf="center" />}>
         <TextInput
           key={mounted.key}
           ref={inputRef}
@@ -354,11 +380,13 @@ function EditorBody({
           placeholder={placeholder}
           placeholderTextColor={theme.colors.foregroundMuted}
           accessibilityLabel={fullName}
-          multiline
+          multiline={!dock}
           {...(session.singleLine ? SINGLE_LINE_INPUT : null)}
           autoFocus
           autoCapitalize="sentences"
-          textAlignVertical="top"
+          // The dock: the field's own keyboard (numbers, a hidden password), and Return is "Done".
+          {...(dock ? { ...editorKeyboard(variant), onSubmitEditing: done } : null)}
+          textAlignVertical={dock ? "center" : "top"}
           style={[
             box,
             text,
@@ -372,6 +400,7 @@ function EditorBody({
             },
           ]}
         />
+        </DockRow>
       ) : (
         // Read-only: plain selectable text in a scroller, so a long answer can be read and copied.
         <ReadScroller
@@ -380,14 +409,30 @@ function EditorBody({
           contentContainerStyle={{ paddingHorizontal: 12, paddingVertical: 10 }}
         >
           <Text selectable style={[text, session.text === "" ? { color: theme.colors.foregroundMuted } : null]}>
-            {session.text === "" ? t("stored.token.empty") : session.text}
+            {session.text === "" ? t("stored.token.empty") : masked ? maskedText(session.text) : session.text}
           </Text>
         </ReadScroller>
       )}
 
       <FieldFooter failures={failures} showErrors={showErrors} counter={counter} />
 
-      {page ? null : <DoneButton editable={view.editable} onPress={done} alignSelf={layout.compact ? "stretch" : "flex-end"} />}
+      {dock ? (
+        // The editable dock has "Done" next to its input; a read-only one closes here.
+        view.editable ? null : <DoneButton editable={false} onPress={done} alignSelf="flex-end" />
+      ) : page ? null : (
+        <DoneButton editable={view.editable} onPress={done} alignSelf={layout.compact ? "stretch" : "flex-end"} />
+      )}
+    </View>
+  );
+}
+
+/** The docked input's row: the input and "Done" side by side. Elsewhere the input alone, as before. */
+function DockRow({ dock, done, children }: { dock: boolean; done: ReactNode; children: ReactNode }) {
+  if (!dock) return <>{children}</>;
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+      {children}
+      {done}
     </View>
   );
 }
@@ -425,8 +470,22 @@ function DoneButton({ editable, onPress, alignSelf }: { editable: boolean; onPre
 const PAGE_ORIENTATIONS = ["portrait", "portrait-upside-down", "landscape", "landscape-left", "landscape-right"] as const;
 
 /**
+ * Android may not raise the keyboard for an input focused before a `Modal`'s window has focus;
+ * focus it again once the window is shown (a focused input ignores a second focus).
+ */
+function focusWhenShown(inputRef: RefObject<NativeTextInput | null>): void {
+  const input = inputRef.current;
+  if (!input) return;
+  if (Platform.OS === "android" && input.isFocused()) input.blur();
+  input.focus();
+}
+
+/**
  * The phone's container: a full-screen page in React Native's own `Modal`, sliding in from
  * below. Android's back button closes it like "Done". See the file comment for its layout.
+ * The docked input shows the same page in its own `Modal` when the user expands it (`inDock`):
+ * two native modals swapped at once can fail to present on iOS, so the dock's window stays and
+ * draws the page; its back button then goes to `back` here.
  */
 function EditorPage({
   context,
@@ -435,6 +494,7 @@ function EditorPage({
   editable,
   onClose,
   inputRef,
+  inDock,
   children,
 }: {
   context: RenderContextValue;
@@ -443,6 +503,8 @@ function EditorPage({
   editable: boolean;
   onClose(): void;
   inputRef: RefObject<NativeTextInput | null>;
+  /** Drawn inside the docked input's `Modal`: no window of its own; Android's back is handed in here. */
+  inDock?: { back: { current: (() => void) | null } };
   children: ReactNode;
 }) {
   const { theme, t } = context;
@@ -458,14 +520,8 @@ function EditorPage({
     Keyboard.dismiss();
     onClose();
   };
-  // Android may not raise the keyboard for an input focused before the page's window has
-  // focus; focus it again once the page is shown (a focused input ignores a second focus).
-  const onShow = () => {
-    const input = inputRef.current;
-    if (!input) return;
-    if (Platform.OS === "android" && input.isFocused()) input.blur();
-    input.focus();
-  };
+  const onBack = () => (expanded ? setExpanded(false) : close());
+  if (inDock) inDock.back.current = onBack;
   const toggle = () => setExpanded((value) => !value);
   const small = { color: theme.colors.foregroundMuted, fontSize: FONT_CAPTION };
   const hint = expanded ? t("editor.headerClose") : t("editor.headerOpen");
@@ -529,6 +585,8 @@ function EditorPage({
       {panel}
     </View>
   );
+  const page = <PhoneFrame background={theme.colors.surface0}>{content}</PhoneFrame>;
+  if (inDock) return page;
   return (
     <NativeModal
       visible={open}
@@ -537,19 +595,141 @@ function EditorPage({
       statusBarTranslucent
       supportedOrientations={[...PAGE_ORIENTATIONS]}
       onRequestClose={() => (expanded ? setExpanded(false) : close())}
-      onShow={onShow}
+      onShow={() => focusWhenShown(inputRef)}
+    >
+      <RenderContext.Provider value={context}>{page}</RenderContext.Provider>
+    </NativeModal>
+  );
+}
+
+/**
+ * Safe areas and the keyboard in a phone's native `Modal`, for the page and the docked input
+ * alike: iOS keeps the safe area (`SafeAreaView`) and lifts the content over the keyboard
+ * (`KeyboardAvoidingView`); Android pads itself (`AndroidPage`).
+ */
+function PhoneFrame({ background, children }: { background: string; children: ReactNode }) {
+  return Platform.OS === "ios" ? (
+    <View style={{ flex: 1, backgroundColor: background }}>
+      <SafeAreaView style={{ flex: 1 }}>
+        <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
+          {children}
+        </KeyboardAvoidingView>
+      </SafeAreaView>
+    </View>
+  ) : (
+    <AndroidPage background={background}>{children}</AndroidPage>
+  );
+}
+
+/** The chat under the docked input dims, as under the page's title panel. */
+const DOCK_BACKDROP = "rgba(0,0,0,0.35)";
+
+/**
+ * The phone's docked input: React Native's own `Modal`, transparent and fading in, over the
+ * dimmed chat; a card right above the keyboard holds the field's name (one line), the one-line
+ * input with "Done", and the check messages and counter. The card follows the keyboard with the
+ * page's own frame (`PhoneFrame`). A tap on the dimmed chat, Android's back and Return are
+ * "Done" (the text is already written). The expand icon shows the full-screen page in this same
+ * window (`EditorPage` `inDock`), on the same session.
+ */
+function EditorDock({
+  context,
+  open,
+  header,
+  editable,
+  expandable,
+  expanded,
+  onExpand,
+  onClose,
+  inputRef,
+  page,
+  children,
+}: {
+  context: RenderContextValue;
+  open: boolean;
+  header: EditorHeader;
+  editable: boolean;
+  /** The card offers the full-screen page (`dockExpandable`). */
+  expandable: boolean;
+  /** The user expanded it: the window shows `page` instead of the card. */
+  expanded: boolean;
+  onExpand(): void;
+  onClose(): void;
+  inputRef: RefObject<NativeTextInput | null>;
+  /** The full-screen page, drawn once expanded. */
+  page: ReactNode;
+  children: ReactNode;
+}) {
+  const { theme, t } = context;
+  const close = () => {
+    Keyboard.dismiss();
+    onClose();
+  };
+  // Android's back: the page's own handling once expanded, else "Done".
+  const back = useRef<(() => void) | null>(null);
+  const card = (
+    <View
+      style={{
+        backgroundColor: theme.colors.surface1,
+        borderTopLeftRadius: 12,
+        borderTopRightRadius: 12,
+        borderWidth: StyleSheet.hairlineWidth,
+        borderBottomWidth: 0,
+        borderColor: theme.colors.border,
+        paddingLeft: 16,
+        paddingRight: 8,
+        paddingBottom: 12,
+      }}
+    >
+      <View style={{ flexDirection: "row", alignItems: "center", minHeight: MIN_TOUCH }}>
+        <Text
+          selectable
+          numberOfLines={1}
+          ellipsizeMode="tail"
+          accessibilityRole="header"
+          accessibilityLabel={header.spoken}
+          style={{ flex: 1, minWidth: 0, color: theme.colors.foreground, fontSize: FONT_CAPTION, fontWeight: "600" }}
+        >
+          {header.title}
+        </Text>
+        {expandable && editable ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={t("field.expand", { name: header.title })}
+            accessibilityHint={t("field.expandHint")}
+            onPress={onExpand}
+            style={({ pressed }) => ({ width: MIN_TOUCH, height: MIN_TOUCH, alignItems: "center", justifyContent: "center", opacity: pressed ? 0.5 : 1 })}
+          >
+            <SafeIcon name="Maximize2" size={16} color={theme.colors.foregroundMuted} />
+          </Pressable>
+        ) : null}
+      </View>
+      <View style={{ paddingRight: 8 }}>{children}</View>
+    </View>
+  );
+  return (
+    <NativeModal
+      visible={open}
+      transparent
+      animationType="fade"
+      statusBarTranslucent
+      supportedOrientations={[...PAGE_ORIENTATIONS]}
+      onRequestClose={() => (back.current && expanded ? back.current() : close())}
+      onShow={() => focusWhenShown(inputRef)}
     >
       <RenderContext.Provider value={context}>
-        {Platform.OS === "ios" ? (
-          <View style={{ flex: 1, backgroundColor: theme.colors.surface0 }}>
-            <SafeAreaView style={{ flex: 1 }}>
-              <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
-                {content}
-              </KeyboardAvoidingView>
-            </SafeAreaView>
-          </View>
+        {expanded ? (
+          <EditorPage context={context} open={open} header={header} editable={editable} onClose={onClose} inputRef={inputRef} inDock={{ back }}>
+            {page}
+          </EditorPage>
         ) : (
-          <AndroidPage background={theme.colors.surface0}>{content}</AndroidPage>
+          <View style={{ flex: 1, backgroundColor: DOCK_BACKDROP }}>
+            <PhoneFrame background="transparent">
+              {/* The dimmed chat: a tap is "Done". Screen readers use "Done" on the card. */}
+              <Pressable accessible={false} importantForAccessibility="no" onPress={close} style={{ flex: 1 }} />
+              {card}
+            </PhoneFrame>
+          </View>
         )}
       </RenderContext.Provider>
     </NativeModal>
@@ -598,12 +778,47 @@ export function FieldEditor({ context, editor }: { context: RenderContextValue; 
   // While the page slides away its session is gone: keep the header it showed.
   const shown = useRef({ header, editable: true });
   if (session && view) shown.current = { header, editable: view.editable };
+  // The phone's container is chosen when the editor opens and kept until it closes (a field may
+  // switch between `shortText` and `longText` underneath it): the page or the docked input.
+  const [expanded, setExpanded] = useState(false);
+  const opened = useRef<{ container: "page" | "dock"; expandable: boolean } | null>(null);
+  if (session === null) opened.current = null;
+  else if (opened.current === null) {
+    const variant = sessionVariant(session);
+    const other = session.other !== undefined;
+    opened.current = {
+      container: editorContainerFor(Platform.OS, variant, { other, large: editor.large }) === "dock" ? "dock" : "page",
+      expandable: dockExpandable(variant, other),
+    };
+    if (expanded) setExpanded(false);
+  }
+  const lastOpened = useRef(opened.current);
+  if (opened.current) lastOpened.current = opened.current;
+  const container = lastOpened.current?.container ?? "page";
 
   if (CONTAINER === "page") {
+    const body = (dock: boolean) =>
+      session && view ? <EditorBody session={session} view={view} field={field} context={header.context} onDone={editor.close} page dock={dock} inputRef={inputRef} /> : null;
     return (
-      <EditorPage context={context} open={session !== null} header={shown.current.header} editable={shown.current.editable} onClose={editor.close} inputRef={inputRef}>
-        {session && view ? <EditorBody session={session} view={view} field={field} context={header.context} onDone={editor.close} page inputRef={inputRef} /> : null}
-      </EditorPage>
+      <>
+        <EditorPage context={context} open={session !== null && container === "page"} header={shown.current.header} editable={shown.current.editable} onClose={editor.close} inputRef={inputRef}>
+          {container === "page" ? body(false) : null}
+        </EditorPage>
+        <EditorDock
+          context={context}
+          open={session !== null && container === "dock"}
+          header={shown.current.header}
+          editable={shown.current.editable}
+          expandable={lastOpened.current?.expandable ?? false}
+          expanded={expanded}
+          onExpand={() => setExpanded(true)}
+          onClose={editor.close}
+          inputRef={inputRef}
+          page={container === "dock" && expanded ? body(false) : null}
+        >
+          {container === "dock" && !expanded ? body(true) : null}
+        </EditorDock>
+      </>
     );
   }
   return (

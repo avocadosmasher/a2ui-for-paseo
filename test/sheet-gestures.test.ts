@@ -46,22 +46,23 @@ describe("large editor: its container", () => {
     expect(modal).toContain("statusBarTranslucent");
     expect(modal).toContain("onRequestClose={() => (expanded ? setExpanded(false) : close())}");
     expect(page).toMatch(/const close = \(\) => \{\s*Keyboard\.dismiss\(\);\s*onClose\(\);/);
-    // Safe area and keyboard: SafeAreaView + KeyboardAvoidingView on iOS, padding on Android.
-    expect(page).toMatch(/Platform\.OS === "ios" \? \([\s\S]*<SafeAreaView[\s\S]*<KeyboardAvoidingView behavior="padding"[\s\S]*<AndroidPage/);
+    // Safe area and keyboard: SafeAreaView + KeyboardAvoidingView on iOS, padding on Android
+    // (`PhoneFrame`, shared with the docked input).
+    const frame = between(editorSource, "function PhoneFrame(", "const DOCK_BACKDROP");
+    expect(frame).toMatch(/Platform\.OS === "ios" \? \([\s\S]*<SafeAreaView[\s\S]*<KeyboardAvoidingView behavior="padding"[\s\S]*<AndroidPage background=\{background\}>/);
     const android = between(editorSource, "function AndroidPage(", "export function FieldEditor(");
     expect(android).toContain("paddingTop: StatusBar.currentHeight ?? 0");
     expect(android).toContain("paddingBottom: pageBottomPadding(keyboard, rest.current, height, inset)");
     // The theme's surface is the page's background, and the header has the title and "Done".
-    expect(page).toContain("backgroundColor: theme.colors.surface0");
-    expect(page).toContain("<AndroidPage background={theme.colors.surface0}>{content}</AndroidPage>");
+    expect(page).toContain("<PhoneFrame background={theme.colors.surface0}>{content}</PhoneFrame>");
     expect(page).toMatch(/<Text numberOfLines=\{1\}[^>]*>\s*\{header\.title\}/);
     expect(page).toContain('<DoneButton editable={editable} onPress={close} alignSelf="center" />');
   });
 
   it("on the page the input scrolls itself and is in no scroller; the web keeps the host's dialog", () => {
     const field = between(editorSource, "export function FieldEditor(", "\n}\n");
-    expect(field).toMatch(/if \(CONTAINER === "page"\) \{\s*return \(\s*<EditorPage/);
-    expect(field).toMatch(/<EditorBody [^>]*\bpage inputRef=\{inputRef\} \/>/);
+    expect(field).toMatch(/if \(CONTAINER === "page"\) \{[\s\S]*return \(\s*<>\s*<EditorPage/);
+    expect(field).toMatch(/<EditorBody [^>]*\bpage dock=\{dock\} inputRef=\{inputRef\} \/>/);
     // The dialog: the host's Modal with a bounded body, as before.
     expect(editorSource).toMatch(/import \{[^}]*\bModal\b[^}]*\} from "@getpaseo\/plugin\/client\/ui"/);
     expect(field).toContain("<Modal.Content scrollable={false}");

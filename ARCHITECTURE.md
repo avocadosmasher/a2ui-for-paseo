@@ -1169,6 +1169,29 @@ components only draw them. The UI itself cannot be run in the test setup (no Rea
 renderer), so what the components do with the host (`Modal`, the on-screen keyboard, layout)
 is verified by hand on a desktop and a phone.
 
+**Phone input rule.** On iOS and Android no inline field takes the keyboard; typing happens in a
+surface the plugin owns. When the keyboard opens, Paseo (v0.19.1) moves the whole conversation and
+composer up by its height without resizing or scrolling the list, nothing brings a focused field
+into view, and the SDK cannot scroll the timeline: an inline input in the lower half of the screen
+ended up behind the header. So on phones (`inlineFieldMode`) a `TextField` of any variant and the
+free-text box of an `OpenChoicePicker` are a press target (`PressField.tsx`: the field's box, value
+or placeholder, a dot per character for a password, greyed and inert when the field cannot be
+typed in; a button named by the field and its value, hint "Opens the editor"). The press opens the
+form's editor (`editorContainerFor`): a `longText` the full-screen page; a `shortText`, `number`,
+`obscured` or the free-text row the docked input (`EditorDock`): a transparent React Native
+`Modal` that fades in over the dimmed chat, with a card right above the keyboard holding the
+field's name (one line), a one-line input with the field's keyboard (`editorKeyboard`) and "Done",
+and the check messages and counter. A tap on the dimmed chat, Android's back and Return are
+"Done"; the expand icon (`shortText` and the free-text row only, `dockExpandable`) draws the page
+in the same window, on the same session. Selecting the "Other" row opens it where the web focuses
+the box. Expand buttons still open the page. It is the same `EditorBody` and session as the page
+(echo guard, writes, drafts, conflicts, the other-editor bridge; a password written `masked`), and
+the card follows the keyboard with the page's frame (`PhoneFrame`: `KeyboardAvoidingView` on iOS,
+`AndroidPage` on Android). The editor now finds every variant (`fieldInfoOf`); a field that turns
+from text into a number or a password (or back) detaches it. Locked fields behave as before: the
+box does nothing, the expand button opens the read-only text. `test/phone-input.test.ts`. The web is
+unchanged.
+
 **Variants.** `number` and `obscured` are one fixed 44 pt line. `shortText` and `longText`
 grow with their content from their minimum (44 pt, 88 pt) to 8 lines (190 pt), or 6 lines
 (148 pt) on compact layouts, and scroll inside beyond that (`inlineHeights`). On a phone
@@ -1255,6 +1278,8 @@ warning colour from 90 % of the limit, the danger colour above it. A `regex` lim
     which follow that window; once those are heard, `Keyboard` is ignored. The input is
     focused again when the page is shown, since Android may not raise the keyboard for an
     input focused before its window had focus.
+- iOS and Android, a press on a one-line field: the docked input (see "Phone input rule" above),
+  sharing this page's frame and keyboard handling.
 
 - The editor's input holds the text being typed and nothing else is kept there: every
   change is written at once with the same `setValue` as the inline field, so an edit takes

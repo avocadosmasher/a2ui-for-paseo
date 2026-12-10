@@ -136,6 +136,8 @@
     "read": "Open {{name}} to read",
     "expandHint": "Opens a large editor",
     "readHint": "Opens the whole text, read-only",
+    "pressLabel": "{{name}}: {{value}}",
+    "pressHint": "Opens the editor",
     "open": "Open",
     "counter": "{{used}} of {{max}} characters",
     "counterOver": "{{used}} of {{max}} characters, {{over}} over the limit"

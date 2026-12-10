@@ -30,6 +30,8 @@ export interface FieldEditorState {
   session: EditorSession | null;
   /** The field the editor follows, while the form still draws it. */
   field: FieldInfo | null;
+  /** Opened by the field's expand button (`EditorTarget.large`): the full-screen page on a phone. */
+  large: boolean;
   open(target: EditorTarget): void;
   close(): void;
 }
@@ -91,5 +93,5 @@ export function useFieldEditor(
     setOwned({ key: surfaceKey, held: null });
   }, [surfaceKey]);
 
-  return { session, field: session && session.detached === null ? field : null, open, close };
+  return { session, field: session && session.detached === null ? field : null, large: held?.target.large === true, open, close };
 }

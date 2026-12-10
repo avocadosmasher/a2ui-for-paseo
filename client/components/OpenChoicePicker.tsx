@@ -11,11 +11,15 @@
  * (`../renderer/FieldEditor.tsx`, as for a TextField); the editor hands each text to this row
  * (`../state/other-editor-bridge.ts`), which takes it as if it had been typed into the box.
  *
+ * On a phone (iOS, Android) the box never takes the keyboard (see `./PressField.tsx`): it is a
+ * press target that opens the docked input above the keyboard on the typed text, through the
+ * same editor and bridge; selecting the row, which focuses the box on the web, opens it too.
+ *
  * Every decision (what the array holds, what the box shows, what is kept) is a pure function
  * in `./open-choice-logic.ts`; this file only draws them. */
 import { TextInput } from "@getpaseo/plugin/client/ui";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Pressable, Text, View, type TextInput as NativeTextInput } from "react-native";
+import { Platform, Pressable, Text, View, type TextInput as NativeTextInput } from "react-native";
 import { evaluateString, evaluateStringList } from "../../shared/eval/evaluate";
 import { useRenderContext } from "../renderer/context";
 import { FONT_BODY, MIN_TOUCH, leafMargin } from "../renderer/styles";
@@ -38,8 +42,13 @@ import {
   type OtherView,
   type Step,
 } from "./open-choice-logic";
+import { PressField } from "./PressField";
 import { boundPath, CheckMessages, SafeIcon, useFailingChecks, useInputName, useQuestionTitle, useShownLabel } from "./shared";
+import { inlineFieldMode } from "./text-field-logic";
 import type { ComponentProps } from "./types";
+
+/** Phones: the box is pressed, never typed into inline (see the file comment). */
+const PRESS = inlineFieldMode(Platform.OS) === "press";
 
 /** Width of an option row's marker with its gap: the box lines up with the option labels. */
 const MARKER_INDENT = 32;
@@ -115,7 +124,11 @@ export function OpenChoicePickerComponent({ def, scope, a11y }: ComponentProps) 
     drawn.current = { question, view: step.view };
     setHeld({ question, view: step.view });
     remember(step.remember);
-    if (step.focus) focusNext.current = true;
+    // On a phone the box is typed in the docked input: open it where the web focuses the box.
+    if (step.focus) {
+      if (PRESS) openOther();
+      else focusNext.current = true;
+    }
     // A deselected row's box cannot be typed in: give the keyboard back. The input may still
     // report a last change as it loses the focus (an autocorrection); `typeOther` then only
     // updates the kept text.
@@ -132,6 +145,7 @@ export function OpenChoicePickerComponent({ def, scope, a11y }: ComponentProps) 
     if (latest.current.active) return;
     apply({ ...pressOther(latest.current, selectedNow.current, optionValues, single), focus: false });
   };
+  const openOther = () => openEditor({ componentId: def.id, scopePath: scope.scopePath, indexStack: scope.indexStack, kind: "other" });
   const bridge = useRef((_text: string) => {});
   bridge.current = (text) => {
     selectRow();
@@ -177,7 +191,24 @@ export function OpenChoicePickerComponent({ def, scope, a11y }: ComponentProps) 
         />
       </View>
       <View style={{ marginLeft: chips ? 0 : MARKER_INDENT, marginTop: chips ? 4 : 0, marginBottom: 2 }}>
-        {/* Pressing the greyed-out box selects the row; a selected row's box takes the press itself. */}
+        {PRESS ? (
+          // Phones: pressing the box selects the row (a greyed-out one) and opens the docked input.
+          <PressField
+            name={t("choice.otherInput", { name: otherLabel })}
+            value={view.text}
+            placeholder={t("choice.otherPlaceholder")}
+            editable={!disabled}
+            invalid={false}
+            muted={!view.active}
+            lines={1}
+            paddingRight={MIN_TOUCH}
+            onPress={() => {
+              if (latest.current.active) openOther();
+              else apply(pressOther(latest.current, selectedNow.current, optionValues, single));
+            }}
+          />
+        ) : (
+        /* Pressing the greyed-out box selects the row; a selected row's box takes the press itself. */
         <Pressable accessible={false} disabled={disabled || view.active} onPress={() => apply(pressOther(latest.current, selectedNow.current, optionValues, single))}>
           <View style={{ pointerEvents: editable ? "auto" : "none" }}>
             <TextInput
@@ -211,6 +242,7 @@ export function OpenChoicePickerComponent({ def, scope, a11y }: ComponentProps) 
             />
           </View>
         </Pressable>
+        )}
         {/* Like the expand button of a TextField: 44 pt at the right end of the box, also on a submitted form (read-only). */}
         <Pressable
           accessibilityRole="button"
@@ -220,7 +252,7 @@ export function OpenChoicePickerComponent({ def, scope, a11y }: ComponentProps) 
             // The text the box shows greyed out is the one to edit: select the row so that it is the answer.
             // An empty box leaves the row as it is until something is typed.
             if (!disabled && !isBlank(latest.current.text)) selectRow();
-            openEditor({ componentId: def.id, scopePath: scope.scopePath, indexStack: scope.indexStack, kind: "other" });
+            openEditor({ componentId: def.id, scopePath: scope.scopePath, indexStack: scope.indexStack, kind: "other", large: true });
           }}
           style={({ pressed }) => ({
             position: "absolute",

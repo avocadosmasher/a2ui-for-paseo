@@ -324,7 +324,7 @@ describe("large editor: the field it follows", () => {
     expect(fieldInfoOf(state.components, state.dataModel, FUNCTIONS, memo(0), 3)!.snapshot.singleLine).toBe(true);
   });
 
-  it("finds no field when it is not a growing TextField, is not drawn, or its item is gone", () => {
+  it("finds no field when it is not a TextField, is not drawn, or its item is gone", () => {
     const state = reviewState();
     const at = (target: EditorTarget, next: SurfaceState = state) => fieldInfoOf(next.components, next.dataModel, FUNCTIONS, target, 1);
     expect(at({ componentId: "feature_include", scopePath: "/features/0", indexStack: [0] })).toBeNull();
@@ -333,7 +333,8 @@ describe("large editor: the field it follows", () => {
     const obscured = update(state, {
       updateComponents: { surfaceId: state.surfaceId, components: [{ id: "feature_memo", component: "TextField", label: "Memo", variant: "obscured", value: { "@path": "memo" } }] },
     });
-    expect(at(memo(0), obscured)).toBeNull();
+    // Every variant is found: a phone types a number or a password in the docked input.
+    expect(at(memo(0), obscured)!.snapshot).toMatchObject({ variant: "obscured", singleLine: true });
     // A2UI cannot delete a component; the agent drops a field by no longer referring to it.
     const dropped = update(state, {
       updateComponents: { surfaceId: state.surfaceId, components: [{ id: "feature_item", component: "Column", children: ["feature_name", "feature_include"] }] },
