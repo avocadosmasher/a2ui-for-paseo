@@ -1389,6 +1389,21 @@ module). Rows are virtualised, so nothing important lives only in component stat
 edits are kept in the surface's outbox, saved when a row unmounts or the app goes to the
 background (`AppState`), and shown again by the next row of the same form.
 
+## Time picker trial (temporary)
+
+Until the owner picks one, the time part of the `DateTimeInput` picker has four candidates,
+chosen in Settings > Plugins > A2UI for Paseo > "Time picker style (trial)": the steppers
+(default, unchanged), "Type + list" (`ListTime`), "Grid" (`GridTime`) and "Wheels"
+(`WheelTime`), each in `client/components/time-picker/`, with their pure logic (typed time
+parsing, wrap-around, the 15-minute list, digit fields, min/max, wheel snapping, fling and
+mouse-wheel steps) in `time-logic.ts` (`test/time-picker-logic.test.ts`). The setting is its
+own host-scoped document `time-picker-trial` (`trial-setting.ts`), read only by the client; the
+stored value, `min`/`max` and the catalog schema are untouched. The wheels use
+`PanResponder` + `Animated` and, on the web, `attachWebInput` in `client/web.ts` (a non-passive
+wheel listener on the wheel itself); with them the picker's body is its own `ScrollView`,
+locked while a finger is on a wheel. Remove the losing candidates, the document, its settings
+row and the `settings.timePicker*` messages once one is chosen.
+
 ## Commands
 
 - `npm run typecheck` (plugin sources, then `scripts/`), `npm test`

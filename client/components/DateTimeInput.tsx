@@ -5,8 +5,8 @@
  *
  * The stored value has no language. What the user reads (month and weekday names, the date
  * in the field) is worded from the locale files (`datetime-text.ts`), in the app's language. */
-import { Icon, Modal } from "@getpaseo/plugin/client/ui";
-import { useState } from "react";
+import { Icon, Modal, ScrollView } from "@getpaseo/plugin/client/ui";
+import { useState, type ReactNode } from "react";
 import { Pressable, Text, View } from "react-native";
 import { evaluateString } from "../../shared/eval/evaluate";
 import type { Translate } from "../message";
@@ -32,6 +32,19 @@ import {
 } from "./datetime-value";
 import { boundPath, CheckMessages, useFailingChecks, useInputName, useShownLabel } from "./shared";
 import type { ComponentProps } from "./types";
+import { GridTime } from "./time-picker/GridTime";
+import { ListTime } from "./time-picker/ListTime";
+import type { TimePartProps } from "./time-picker/parts";
+import { timeAllowedOn } from "./time-picker/time-logic";
+import { useTimePickerStyle, type TimePickerStyle } from "./time-picker/trial-setting";
+import { WheelTime } from "./time-picker/WheelTime";
+
+/** TRIAL: the candidates for the time part besides the steppers ("steppers", drawn below). */
+const TIME_CANDIDATES: Record<Exclude<TimePickerStyle, "steppers">, (props: TimePartProps) => ReactNode> = {
+  list: ListTime,
+  grid: GridTime,
+  wheels: WheelTime,
+};
 
 function today(): Ymd {
   const now = new Date();
@@ -120,6 +133,10 @@ interface PickerProps {
   /** Passed in: the host may draw the modal outside the form's React subtree. */
   t: Translate;
   onDone(value: string): void;
+  /** TRIAL: which candidate draws the time (`time-picker/trial-setting.ts`). */
+  timeStyle: TimePickerStyle;
+  /** TRIAL: a wheel holds a finger; the sheet's scroller must not scroll meanwhile. */
+  onGrab(grabbed: boolean): void;
 }
 
 function outOfRangeText(t: Translate, min: Bound | null, max: Bound | null): string {
@@ -129,7 +146,7 @@ function outOfRangeText(t: Translate, min: Bound | null, max: Bound | null): str
   return t("picker.outOfRange");
 }
 
-function Picker({ mode, initial, min, max, theme, t, onDone }: PickerProps) {
+function Picker({ mode, initial, min, max, theme, layout, t, onDone, timeStyle, onGrab }: PickerProps) {
   const start = initial?.date ?? today();
   const [date, setDate] = useState<Ymd | null>(initial?.date ?? null);
   const [time, setTime] = useState<Hms>(initial?.time ?? clockNow());
@@ -143,6 +160,13 @@ function Picker({ mode, initial, min, max, theme, t, onDone }: PickerProps) {
     onDone(writeValue(mode, nextDate, nextTime, initial));
   const move = (delta: number) => setView((current) => shiftMonth(current.year, current.month, delta));
   const todayYmd = today();
+  const TimeCandidate = timeStyle === "steppers" ? null : TIME_CANDIDATES[timeStyle];
+  const allowedTime = (candidate: Hms) => timeAllowedOn(mode, effectiveDate, candidate, min, max);
+  // Return in a typed time: take it and finish, when "Done" could.
+  const submitTime = (next: Hms) => {
+    setTime(next);
+    if (valueAllowed(mode, effectiveDate, next, min, max) && (mode === "time" || effectiveDate !== null)) finish(effectiveDate, next);
+  };
 
   return (
     <View style={{ gap: 12 }}>
@@ -211,7 +235,11 @@ function Picker({ mode, initial, min, max, theme, t, onDone }: PickerProps) {
           ))}
         </View>
       ) : null}
-      {showTime ? (
+      {showTime && TimeCandidate ? (
+        <View style={{ alignItems: "center" }}>
+          <TimeCandidate time={time} onChange={setTime} allowed={allowedTime} onSubmit={submitTime} onGrab={onGrab} theme={theme} layout={layout} t={t} />
+        </View>
+      ) : showTime ? (
         <View style={{ alignItems: "center" }}>
           <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "center", flexWrap: "wrap" }}>
             <Stepper label={t("picker.hour")} value={time.hour} size={24} onChange={(hour) => setTime({ ...time, hour })} theme={theme} t={t} />
@@ -255,7 +283,7 @@ function Picker({ mode, initial, min, max, theme, t, onDone }: PickerProps) {
             }}
           />
         ) : null}
-        {showTime ? <TextButton label={t("picker.now")} theme={theme} onPress={() => setTime(clockNow())} /> : null}
+        {showTime && timeStyle !== "list" ? <TextButton label={t("picker.now")} theme={theme} onPress={() => setTime(clockNow())} /> : null}
         <TextButton label={t("common.clear")} theme={theme} onPress={() => onDone("")} />
         {mode !== "date" ? <TextButton label={t("common.done")} primary theme={theme} disabled={!canFinish} onPress={() => finish()} /> : null}
       </View>
@@ -270,6 +298,9 @@ function boundText(bound: Bound): string {
 export function DateTimeInputComponent({ def, scope, a11y }: ComponentProps) {
   const { theme, layout, t, locked, setValue, showAllErrors, touchedPaths } = useRenderContext();
   const [open, setOpen] = useState(false);
+  // TRIAL: the time picker candidate, and whether a wheel holds a finger (the sheet then does not scroll).
+  const timeStyle = useTimePickerStyle();
+  const [grabbed, setGrabbed] = useState(false);
   const label = def.label !== undefined ? evaluateString(def.label, scope).value : "";
   const shownName = useShownLabel(label);
   // Its own label, else the title of the Question it is in: names it and its picker's sheet.
@@ -294,6 +325,23 @@ export function DateTimeInputComponent({ def, scope, a11y }: ComponentProps) {
       : [parsed.date ? mediumDateText(t, parsed.date) : "", parsed.time && mode !== "date" ? hmText(parsed.time) : ""].filter(Boolean).join("  ");
   const title = name || (mode === "date" ? t("picker.date") : mode === "time" ? t("picker.time") : t("picker.dateTime"));
   const icon = mode === "time" ? "Clock" : "Calendar";
+  const picker = (
+    <Picker
+      mode={mode}
+      initial={parsed}
+      min={min}
+      max={max}
+      theme={theme}
+      layout={layout}
+      t={t}
+      timeStyle={timeStyle}
+      onGrab={setGrabbed}
+      onDone={(next) => {
+        if (path) setValue(path, next);
+        setOpen(false);
+      }}
+    />
+  );
 
   return (
     <View style={{ margin: leafMargin(layout) }}>
@@ -328,23 +376,17 @@ export function DateTimeInputComponent({ def, scope, a11y }: ComponentProps) {
       </Pressable>
       <CheckMessages failures={failures} visible={showErrors} />
       <Modal title={title} open={open} onOpenChange={setOpen}>
-        <Modal.Content contentContainerStyle={{ padding: layout.compact ? 12 : 20 }}>
-          {open ? (
-            <Picker
-              mode={mode}
-              initial={parsed}
-              min={min}
-              max={max}
-              theme={theme}
-              layout={layout}
-              t={t}
-              onDone={(next) => {
-                if (path) setValue(path, next);
-                setOpen(false);
-              }}
-            />
-          ) : null}
-        </Modal.Content>
+        {timeStyle === "wheels" && mode !== "date" ? (
+          // TRIAL: the wheels need a scroller they can stop while a finger is on them, so the
+          // body is not the modal's scroller here but a ScrollView of its own.
+          <Modal.Content scrollable={false} contentContainerStyle={{ padding: 0, gap: 0 }}>
+            <ScrollView scrollEnabled={!grabbed} contentContainerStyle={{ padding: layout.compact ? 12 : 20 }}>
+              {open ? picker : null}
+            </ScrollView>
+          </Modal.Content>
+        ) : (
+          <Modal.Content contentContainerStyle={{ padding: layout.compact ? 12 : 20 }}>{open ? picker : null}</Modal.Content>
+        )}
       </Modal>
     </View>
   );
