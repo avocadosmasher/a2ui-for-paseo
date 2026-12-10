@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 import serverSource from "../index.server.ts?raw";
 import serverSettingsSource from "../server/settings.ts?raw";
 import { promptSettings } from "../shared/settings";
-import { timePickerTrialSettings } from "../shared/time-picker-trial";
+import { TIME_PICKER_STYLES, timePickerSettings } from "../shared/time-picker-settings";
 
 describe("every settings document the client reads is registered by the server", () => {
   it("the prompt settings are registered", () => {
@@ -17,8 +17,15 @@ describe("every settings document the client reads is registered by the server",
     expect(serverSource).toMatch(/registerPromptSettings\(server\)/);
   });
 
-  it("the time picker trial settings are registered", () => {
-    expect(timePickerTrialSettings.id).toBe("time-picker-trial");
-    expect(serverSource).toMatch(/registerSettings\(timePickerTrialSettings\)/);
+  it("the time picker settings are registered", () => {
+    expect(timePickerSettings.id).toBe("time-picker");
+    expect(serverSource).toMatch(/registerSettings\(timePickerSettings\)/);
+  });
+
+  it("the time picker setting offers steppers and wheels, steppers by default, one choice for the host", () => {
+    expect(TIME_PICKER_STYLES).toEqual(["steppers", "wheels"]);
+    expect(timePickerSettings.scope).toBe("host");
+    expect(timePickerSettings.schema.parse({})).toEqual({ style: "steppers" });
+    expect(timePickerSettings.schema.safeParse({ style: "grid" }).success).toBe(false);
   });
 });

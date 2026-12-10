@@ -1,24 +1,19 @@
-/**
- * TRIAL SETTING: remove with `client/components/time-picker/trial-setting.ts` once the owner
- * has picked a time picker. Settings > Plugins > A2UI for Paseo: "Time picker style (trial)".
- */
+/** Settings > Plugins > A2UI for Paseo > "Time picker": steppers or wheels, on every device. */
 import { useCallback, useMemo } from "react";
 import { useSettings } from "@getpaseo/plugin/client";
 import { SettingsCard, SettingsSection, SettingsSelect } from "@getpaseo/plugin/client/ui";
-import { timePickerTrialSettings, type TimePickerStyle } from "../../shared/time-picker-trial";
+import { timePickerSettings, type TimePickerStyle } from "../../shared/time-picker-settings";
 import type { MessageKey } from "../message";
 import { useT } from "../messages";
 
 const STYLE_OPTIONS: readonly { value: TimePickerStyle; key: MessageKey }[] = [
   { value: "steppers", key: "settings.timePickerSteppers" },
-  { value: "list", key: "settings.timePickerList" },
-  { value: "grid", key: "settings.timePickerGrid" },
   { value: "wheels", key: "settings.timePickerWheels" },
 ];
 
-export function TimePickerTrialSettings() {
+export function TimePickerSettings() {
   const t = useT();
-  const settings = useSettings(timePickerTrialSettings);
+  const settings = useSettings(timePickerSettings);
   const options = useMemo(() => STYLE_OPTIONS.map(({ value, key }) => ({ label: t(key), value })), [t]);
   const change = useCallback(
     (style: TimePickerStyle) => {

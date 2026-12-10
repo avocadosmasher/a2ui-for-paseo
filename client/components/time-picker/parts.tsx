@@ -1,12 +1,11 @@
 /**
- * What the time picker styles share: their props, the 44 pt icon button, the ":" between hour
- * and minute, and the two typed fields (`TypedTimeFields`) behind the keyboard button of the
- * steppers, the grid and the wheels. The steppers (the default, `StepperTime.tsx`) use this file
- * too, so it stays when the losing candidates are removed.
+ * What the two time picker styles (`StepperTime.tsx`, `WheelTime.tsx`) share: their props, the
+ * 44 pt icon button, the ":" between hour and minute, and the two typed fields
+ * (`TypedTimeFields`) behind the keyboard button of both.
  */
 import { TextInput } from "@getpaseo/plugin/client/ui";
 import { useEffect, useRef, useState, type RefObject } from "react";
-import { Platform, Pressable, View, type NativeSyntheticEvent, type TextInput as NativeTextInput, type TextInputKeyPressEventData } from "react-native";
+import { Pressable, View, type NativeSyntheticEvent, type TextInput as NativeTextInput, type TextInputKeyPressEventData } from "react-native";
 import type { Translate } from "../../message";
 import type { Layout, Theme } from "../../renderer/context";
 import { MIN_TOUCH } from "../../renderer/styles";
@@ -14,7 +13,7 @@ import type { Hms } from "../datetime-value";
 import { SafeIcon } from "../shared";
 import { fieldInput, two, wrap } from "./time-logic";
 
-/** What every candidate gets from the picker. */
+/** What each time picker style gets from the picker. */
 export interface TimePartProps {
   time: Hms;
   onChange(time: Hms): void;
@@ -30,7 +29,7 @@ export interface TimePartProps {
 }
 
 /** `bordered` draws a faint circular outline (the steppers' - and +); the border colour is the theme's, so it follows light and dark. */
-export function TrialIconButton({ icon, label, onPress, theme, disabled, selected, bordered }: { icon: string; label: string; onPress(): void; theme: Theme; disabled?: boolean; selected?: boolean; bordered?: boolean }) {
+export function TimeIconButton({ icon, label, onPress, theme, disabled, selected, bordered }: { icon: string; label: string; onPress(): void; theme: Theme; disabled?: boolean; selected?: boolean; bordered?: boolean }) {
   return (
     <Pressable
       accessibilityRole="button"
@@ -76,9 +75,6 @@ export function preventKey(event: unknown): void {
   const prevent = (event as { preventDefault?: () => void }).preventDefault;
   if (typeof prevent === "function") prevent.call(event);
 }
-
-/** iOS has a pad with digits and ":"; Android's number pad has no ":", and typing "930" works there. */
-export const TIME_KEYBOARD = Platform.OS === "ios" ? "numbers-and-punctuation" : "number-pad";
 
 function TypedField({
   value,

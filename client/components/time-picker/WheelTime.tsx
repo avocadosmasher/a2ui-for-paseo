@@ -1,12 +1,12 @@
 /**
- * TRIAL candidate C, "Wheels". An hour wheel and a minute wheel (step 1) like the scroll time
+ * The time part drawn as wheels. An hour wheel and a minute wheel (step 1) like the scroll time
  * pickers of iOS and Android: 44 pt rows, five visible, the centre row in a band, outer rows
  * fading and shrinking, endless in both directions (row `i` shows `i mod size`).
  *
  * Built from `PanResponder` + `Animated` (ScrollView `snapToInterval` is unreliable on
  * react-native-web). The strip is virtual: only the rows around the centre are drawn, moved by
  * one Animated offset. A release flings with exponential decay and glides to the nearest row
- * with an ease-out whose starting speed matches the finger (`snapIndex`, `settleDuration`).
+ * with an ease-out whose starting speed matches the finger (`settleTarget`, `settleDuration`); the new value is reported at release, so "Done" during the glide takes the row it settles on.
  *
  * - Phone: the wheel takes the touch as soon as a finger lands on it and does not give it up
  *   (`wheelClaimsOnTouch`): its responder blocks native gestures, which cancels the bottom
@@ -26,13 +26,13 @@ import { attachWebInput } from "../../web";
 import type { Translate } from "../../message";
 import type { Theme } from "../../renderer/context";
 import { MIN_TOUCH } from "../../renderer/styles";
-import { Colon, TrialIconButton, TypedTimeFields, type TimePartProps } from "./parts";
+import { Colon, TimeIconButton, TypedTimeFields, type TimePartProps } from "./parts";
 import {
   hourHasAllowed,
   isWheelTap,
   nearestIndexFor,
   settleDuration,
-  snapIndex,
+  settleTarget,
   two,
   typeDigit,
   wheelClaimsOnTouch,
@@ -95,8 +95,8 @@ function Wheel(props: WheelProps) {
     return () => offset.removeListener(id);
   }, [offset]);
 
-  /** Glides to row `index`; `commit` reports its value when the glide ends (after a drag). */
-  const glide = (index: number, velocity = 0, commit = false) => {
+  /** Glides to row `index`. */
+  const glide = (index: number, velocity = 0) => {
     target.current = index;
     offset.stopAnimation();
     Animated.timing(offset, {
@@ -104,11 +104,7 @@ function Wheel(props: WheelProps) {
       duration: settleDuration(index * ROW - position.current, velocity),
       easing: Easing.out(Easing.cubic),
       useNativeDriver: false,
-    }).start(({ finished }) => {
-      if (!finished || !commit) return;
-      const next = wrap(index, live.current.size);
-      if (next !== live.current.value) live.current.onChange(next);
-    });
+    }).start();
   };
   const glideRef = useRef(glide);
   glideRef.current = glide;
@@ -139,7 +135,10 @@ function Wheel(props: WheelProps) {
     const vertical = (_event: unknown, gesture: { dx: number; dy: number }) => Math.abs(gesture.dy) > 4 && Math.abs(gesture.dy) > Math.abs(gesture.dx);
     const release = (velocity: number) => {
       live.current.onGrab?.(false);
-      glideRef.current(snapIndex(position.current, velocity, ROW), velocity, true);
+      // The value is reported now, not when the glide ends: "Done" pressed during the glide takes the row the wheel settles on.
+      const settle = settleTarget(position.current, velocity, ROW, live.current.size);
+      glideRef.current(settle.index, velocity);
+      if (settle.value !== live.current.value) live.current.onChange(settle.value);
     };
     return PanResponder.create({
       onStartShouldSetPanResponder: () => CLAIM_ON_TOUCH,
@@ -299,7 +298,7 @@ export function WheelTime({ time, onChange, allowed, onSubmit, onGrab, theme, la
     return (
       <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8 }}>
         <TypedTimeFields time={time} onChange={onChange} onSubmit={onSubmit} theme={theme} layout={layout} t={t} autoFocus />
-        <TrialIconButton icon="ChevronsUpDown" label={t("picker.showWheels")} onPress={() => setTyping(false)} theme={theme} />
+        <TimeIconButton icon="ChevronsUpDown" label={t("picker.showWheels")} onPress={() => setTyping(false)} theme={theme} />
       </View>
     );
   }
@@ -334,7 +333,7 @@ export function WheelTime({ time, onChange, allowed, onSubmit, onGrab, theme, la
         theme={theme}
         t={t}
       />
-      <TrialIconButton icon="Keyboard" label={t("picker.typeTime")} onPress={() => setTyping(true)} theme={theme} />
+      <TimeIconButton icon="Keyboard" label={t("picker.typeTime")} onPress={() => setTyping(true)} theme={theme} />
     </View>
   );
 }

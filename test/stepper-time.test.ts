@@ -8,8 +8,8 @@ import ko from "../client/locales/ko.json";
 // The time-picker files import React Native, which Node cannot load; they are read as source.
 describe("stepper time picker", () => {
   it("draws - and + as bordered 44 pt circles and has a keyboard button", () => {
-    expect(stepperSource).toMatch(/<TrialIconButton bordered icon="Minus"/);
-    expect(stepperSource).toMatch(/<TrialIconButton bordered icon="Plus"/);
+    expect(stepperSource).toMatch(/<TimeIconButton bordered icon="Minus"/);
+    expect(stepperSource).toMatch(/<TimeIconButton bordered icon="Plus"/);
     expect(partsSource).toMatch(/borderWidth: bordered \? 1 : 0/);
     expect(partsSource).toMatch(/borderColor: theme\.colors\.border/);
     expect(partsSource).toMatch(/width: MIN_TOUCH,\s*height: MIN_TOUCH/);
@@ -21,14 +21,16 @@ describe("stepper time picker", () => {
     expect(stepperSource).not.toMatch(/TextInput/);
   });
 
-  it("does not depend on the candidates it may outlive", () => {
+  it("does not depend on the wheels", () => {
     const siblings = [...stepperSource.matchAll(/from "(\.\/[^"]+)"/g)].map((match) => match[1]);
     expect(siblings).toEqual(["./parts", "./time-logic"]);
-    expect(partsSource).not.toMatch(/GridTime|WheelTime|ListTime/);
+    expect(partsSource).not.toMatch(/from "\.\/WheelTime"/);
   });
 
-  it("is what the picker draws for the default style", () => {
+  it("is what the picker draws for the default style, and the wheels for the other", () => {
     expect(pickerSource).toMatch(/steppers: StepperTime,/);
+    expect(pickerSource).toMatch(/wheels: WheelTime,/);
+    expect(pickerSource).not.toMatch(/GridTime|ListTime|TRIAL/);
     expect(pickerSource).not.toMatch(/function Stepper\b/);
   });
 

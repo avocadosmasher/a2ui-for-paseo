@@ -1,15 +1,10 @@
 /**
- * TRIAL (time picker candidates; remove the candidates that lose once the owner picks one).
- *
- * Pure logic of the time part of `DateTimeInput`, shared by the trial candidates in this
- * folder and tested in Node (`test/time-picker-logic.test.ts`): reading a typed time,
- * wrap-around, the 15-minute list, typed digit fields, min/max, and the maths of the scroll
- * wheels. Values are 24-hour wall-clock times; the stored value is written by
- * `datetime-value.ts` exactly as before.
+ * Pure logic of the time part of `DateTimeInput`, shared by the steppers and the wheels in this
+ * folder and tested in Node (`test/time-picker-logic.test.ts`): wrap-around, typed digit
+ * fields, min/max, and the maths of the scroll wheels. Values are 24-hour wall-clock times;
+ * the stored value is written by `datetime-value.ts` exactly as before.
  */
 import { dateAllowed, valueAllowed, type Bound, type Hms, type PickerMode, type Ymd } from "../datetime-value";
-
-export type HourMinute = Pick<Hms, "hour" | "minute">;
 
 /** `value` moved into 0..size-1, in both directions (-1 -> size-1). */
 export function wrap(value: number, size: number): number {
@@ -18,93 +13,6 @@ export function wrap(value: number, size: number): number {
 }
 
 const hms = (hour: number, minute: number): Hms => ({ hour, minute, second: 0 });
-const minutesOf = ({ hour, minute }: HourMinute): number => hour * 60 + minute;
-const DAY = 24 * 60;
-
-/** Day halves written after or before the number: `pm`, `p.m.`, `오후`. */
-function dayHalf(text: string): { rest: string; half: "am" | "pm" | null } {
-  const korean = /^(오전|오후)\s*(.*)$/.exec(text) ?? /^(.*?)\s*(오전|오후)$/.exec(text)?.reverse();
-  if (korean) {
-    // Prefix form: [whole, half, rest]; the suffix form reversed: [half, rest, whole].
-    const half = korean[1] === "오전" || korean[0] === "오전" ? "am" : "pm";
-    const rest = text.replace(/^(오전|오후)\s*/, "").replace(/\s*(오전|오후)$/, "");
-    return { rest: rest.trim(), half };
-  }
-  const latin = /^(.*?)\s*([ap])\.?\s*m\.?$/.exec(text);
-  if (latin) return { rest: latin[1]!.trim(), half: latin[2] === "a" ? "am" : "pm" };
-  return { rest: text, half: null };
-}
-
-/** Hour and minute from the digits of a time, before the day half is applied. */
-function clockParts(text: string): { hour: number; minute: number } | null {
-  let match = /^(\d{1,2})$/.exec(text);
-  if (match) return { hour: Number(match[1]), minute: 0 };
-  match = /^(\d{1,2})(\d{2})$/.exec(text);
-  if (match) return { hour: Number(match[1]), minute: Number(match[2]) };
-  match = /^(\d{1,2})\s*[:.h ]\s*(\d{2})$/.exec(text);
-  if (match) return { hour: Number(match[1]), minute: Number(match[2]) };
-  // Korean: 9시, 9시 30분, 9시반.
-  match = /^(\d{1,2})\s*시(?:\s*(?:(\d{1,2})\s*분|(반)))?$/.exec(text);
-  if (match) return { hour: Number(match[1]), minute: match[3] ? 30 : match[2] ? Number(match[2]) : 0 };
-  return null;
-}
-
-/**
- * A time the user typed, or null. Accepts `9`, `930`, `0930`, `9:30`, `21.30`, `21h30`,
- * `9pm`, `9:30 p.m.`, `12am` (00:00), `오후 9시`, `9시 30분`, `9시반`. A minute needs two
- * digits after a separator (`9:3` is refused, not read as 9:03 or 9:30).
- */
-export function parseTimeText(input: string): Hms | null {
-  const text = input.trim().toLowerCase().replace(/：/g, ":");
-  if (!text) return null;
-  const { rest, half } = dayHalf(text);
-  if (!rest) return null;
-  const parts = clockParts(rest);
-  if (!parts) return null;
-  let { hour } = parts;
-  const { minute } = parts;
-  if (minute > 59) return null;
-  if (half) {
-    if (hour < 1 || hour > 12) return null;
-    hour = half === "am" ? hour % 12 : (hour % 12) + 12;
-  } else if (hour > 23) return null;
-  return hms(hour, minute);
-}
-
-/** `time` plus `delta` minutes, or null when that crosses midnight (the date would change). */
-export function addMinutes(time: HourMinute, delta: number): Hms | null {
-  const total = minutesOf(time) + delta;
-  return total < 0 || total >= DAY ? null : hms(Math.floor(total / 60), total % 60);
-}
-
-/** Rows of the time list. */
-export const LIST_STEP = 15;
-
-export function listTimes(step: number): Hms[] {
-  return Array.from({ length: DAY / step }, (_, index) => hms(Math.floor((index * step) / 60), (index * step) % 60));
-}
-
-/** The list row at or before `time`. */
-export function listIndexOf(time: HourMinute, step: number): number {
-  return Math.floor(minutesOf(time) / step);
-}
-
-/**
- * One list row up (-1) or down (+1) from `time`; from a time between rows, the nearer row in
- * that direction. Wraps at both ends and skips rows `allowed` refuses; null when none is allowed.
- */
-export function listStep(time: HourMinute, direction: 1 | -1, step: number, allowed: (time: Hms) => boolean = () => true): Hms | null {
-  const rows = DAY / step;
-  const minutes = minutesOf(time);
-  const onRow = minutes % step === 0;
-  let index = direction === 1 ? (onRow ? minutes / step + 1 : Math.ceil(minutes / step)) : onRow ? minutes / step - 1 : Math.floor(minutes / step);
-  for (let tried = 0; tried < rows; tried += 1, index += direction) {
-    const total = wrap(index, rows) * step;
-    const candidate = hms(Math.floor(total / 60), total % 60);
-    if (allowed(candidate)) return candidate;
-  }
-  return null;
-}
 
 /**
  * A digit typed into a focused hour or minute field (`size` 24 or 60). `buffer` holds a first
@@ -146,17 +54,6 @@ export function hourHasAllowed(hour: number, allowed: (time: Hms) => boolean): b
   return false;
 }
 
-/** The minute to keep when an hour is picked: the same one if allowed, else the nearest allowed minute of that hour (unchanged when there is none). */
-export function fitMinute(hour: number, minute: number, allowed: (time: Hms) => boolean): number {
-  if (allowed(hms(hour, minute))) return minute;
-  for (let distance = 1; distance < 60; distance += 1) {
-    for (const candidate of [minute - distance, minute + distance]) {
-      if (candidate >= 0 && candidate < 60 && allowed(hms(hour, candidate))) return candidate;
-    }
-  }
-  return minute;
-}
-
 // ---- Scroll wheels -------------------------------------------------------------------------
 //
 // A wheel is an endless strip of rows: row `index` shows `wrap(index, size)`. `offset` is how
@@ -182,6 +79,16 @@ export function snapIndex(offset: number, velocity: number, row: number, maxRows
   const here = wheelIndexAt(offset, row);
   const target = wheelIndexAt(offset + projectedDistance(velocity), row);
   return Math.max(here - maxRows, Math.min(here + maxRows, target));
+}
+
+/**
+ * Where a wheel released at `offset` with `velocity` will come to rest: its row (unwrapped) and
+ * the value that row shows. The picker takes the value at release, not when the glide ends, so
+ * "Done" pressed while the wheel is still gliding writes the value the wheel settles on.
+ */
+export function settleTarget(offset: number, velocity: number, row: number, size: number, maxRows = 30): { index: number; value: number } {
+  const index = snapIndex(offset, velocity, row, maxRows);
+  return { index, value: wrap(index, size) };
 }
 
 const MIN_SETTLE_MS = 120;

@@ -1411,22 +1411,27 @@ What it does offer, and what the plugin uses (`test/sheet-gestures.test.ts`):
   sheet's threshold. It is a race the wheel now starts one move earlier, not a lock: a
   swipe faster than one JS frame can still move the sheet.
 
-## Time picker trial (temporary)
+## Time picker styles
 
-Until the owner picks one, the time part of the `DateTimeInput` picker has four candidates,
-chosen in Settings > Plugins > A2UI for Paseo > "Time picker style (trial)": the steppers
-(default, the owner's pick: `StepperTime.tsx`, bordered 44 pt - / + circles and a keyboard button for two typed fields), "Type + list" (`ListTime`), "Grid" (`GridTime`) and "Wheels"
-(`WheelTime`), each in `client/components/time-picker/`, with their pure logic (typed time
-parsing, wrap-around, the 15-minute list, digit fields, min/max, wheel snapping, fling and
-mouse-wheel steps) in `time-logic.ts` (`test/time-picker-logic.test.ts`). The setting is its
-own host-scoped document `time-picker-trial` (`trial-setting.ts`), read only by the client; the
-stored value, `min`/`max` and the catalog schema are untouched. The wheels use
-`PanResponder` + `Animated` and, on the web, `attachWebInput` in `client/web.ts` (a non-passive
-wheel listener on the wheel itself); with them the picker's body is its own `ScrollView`,
-locked while a finger is on a wheel. On a phone a wheel takes the touch as soon as the finger
-lands (`wheelClaimsOnTouch`) and taps its rows itself (`isWheelTap`, `wheelTapAction`): see
-"Gestures in the phone sheet". Remove the losing candidates, the document, its settings
-row and the `settings.timePicker*` messages once one is chosen.
+The time part of the `DateTimeInput` picker has two styles, chosen in Settings > Plugins > A2UI
+for Paseo > "Time picker": the steppers (default, `StepperTime.tsx`: bordered 44 pt - / + circles
+for hour and minute) and the wheels (`WheelTime.tsx`: an hour and a minute wheel like the scroll
+time pickers of iOS and Android). Both have a keyboard button that swaps them for two typed
+fields (`TypedTimeFields` in `parts.tsx`). They sit in `client/components/time-picker/`; their
+pure logic (wrap-around, digit fields, min/max, wheel snapping, fling and mouse-wheel steps) is
+`time-logic.ts` (`test/time-picker-logic.test.ts`).
+
+The setting is its own host-scoped document `time-picker` (`shared/time-picker-settings.ts`,
+`style`: `steppers` | `wheels`), so one choice applies on every device. It is read only by the
+client (`useTimePickerStyle`), but the server must register it (`index.server.ts`,
+`test/settings-registered.test.ts`), or Paseo does not serve it. The stored value, `min`/`max`
+and the catalog schema are untouched. The wheels use `PanResponder` + `Animated` and, on the web,
+`attachWebInput` in `client/web.ts` (a non-passive wheel listener on the wheel itself); with
+them the picker's body is its own `ScrollView`, locked while a finger is on a wheel. On a phone
+a wheel takes the touch as soon as the finger lands (`wheelClaimsOnTouch`) and taps its rows
+itself (`isWheelTap`, `wheelTapAction`): see "Gestures in the phone sheet". A released wheel
+reports the value it will settle on at once (`settleTarget`), not when its glide ends, so "Done"
+pressed during the glide writes that value.
 
 ## Commands
 

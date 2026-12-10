@@ -11,7 +11,7 @@ export async function openExternal(url: string): Promise<void> {
   await Linking.openURL(url);
 }
 
-/** What the trial time wheel reads of a browser `wheel` event. */
+/** What the time wheel reads of a browser `wheel` event. */
 export interface WebWheelEvent {
   deltaX: number;
   deltaY: number;
@@ -19,7 +19,7 @@ export interface WebWheelEvent {
   ctrlKey: boolean;
   preventDefault(): void;
 }
-/** What the trial time pickers read of a browser `keydown` event. */
+/** What the time pickers read of a browser `keydown` event. */
 export interface WebKeyEvent {
   key: string;
   altKey: boolean;
@@ -44,7 +44,7 @@ function isWebElement(node: unknown): node is WebElement {
  * scrolling while the element consumes the wheel (listeners on window or document are
  * passive in Chrome). `overscroll-behavior: contain` keeps a scroll from chaining to the page,
  * and `touch-action: none` leaves vertical touch drags to the element's own responder.
- * TRIAL: used by the time picker candidates (`components/time-picker/`).
+ * Used by the time wheels (`components/time-picker/WheelTime.tsx`).
  */
 export function attachWebInput(node: unknown, handlers: { wheel?(event: WebWheelEvent): void; keydown?(event: WebKeyEvent): void }): () => void {
   if (Platform.OS !== "web" || !isWebElement(node)) return () => {};
@@ -61,11 +61,4 @@ export function attachWebInput(node: unknown, handlers: { wheel?(event: WebWheel
     if (wheel) element.removeEventListener("wheel", wheel);
     if (keydown) element.removeEventListener("keydown", keydown);
   };
-}
-
-/** Web only: moves keyboard focus to the element a view ref holds. */
-export function focusWebElement(node: unknown): void {
-  if (Platform.OS !== "web" || typeof node !== "object" || node === null) return;
-  const focus = (node as { focus?: () => void }).focus;
-  if (typeof focus === "function") focus.call(node);
 }

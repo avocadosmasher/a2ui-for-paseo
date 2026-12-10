@@ -1,23 +1,17 @@
 /**
- * The pure logic of the trial time pickers (`client/components/time-picker/time-logic.ts`):
- * reading typed times, wrap-around, the 15-minute list, the digit fields, min/max, and the
- * maths of the scroll wheels (index from offset, snap target, fling, mouse wheel steps).
+ * The pure logic of the time pickers (`client/components/time-picker/time-logic.ts`):
+ * wrap-around, the digit fields, min/max, and the maths of the scroll wheels (index from
+ * offset, snap target, fling, mouse wheel steps).
  */
 import { describe, expect, it } from "vitest";
 import { parseBound } from "../client/components/datetime-value";
 import {
-  addMinutes,
   fieldInput,
-  fitMinute,
   hourHasAllowed,
-  LIST_STEP,
-  listIndexOf,
-  listStep,
-  listTimes,
   nearestIndexFor,
-  parseTimeText,
   projectedDistance,
   settleDuration,
+  settleTarget,
   snapIndex,
   timeAllowedOn,
   typeDigit,
@@ -37,93 +31,6 @@ describe("wrap", () => {
     expect(wrap(-25, 24)).toBe(23);
     expect(wrap(119, 60)).toBe(59);
     expect(wrap(-60, 60)).toBe(0);
-  });
-});
-
-describe("parseTimeText", () => {
-  const cases: [string, [number, number]][] = [
-    ["9", [9, 0]],
-    ["09", [9, 0]],
-    ["0", [0, 0]],
-    ["23", [23, 0]],
-    ["930", [9, 30]],
-    ["0930", [9, 30]],
-    ["2130", [21, 30]],
-    ["9:30", [9, 30]],
-    ["09:30", [9, 30]],
-    [" 9:30 ", [9, 30]],
-    ["21.30", [21, 30]],
-    ["21h30", [21, 30]],
-    ["9pm", [21, 0]],
-    ["9 PM", [21, 0]],
-    ["9:30pm", [21, 30]],
-    ["9.30 p.m.", [21, 30]],
-    ["12am", [0, 0]],
-    ["12:15 am", [0, 15]],
-    ["12pm", [12, 0]],
-    ["1am", [1, 0]],
-    ["오후 9시", [21, 0]],
-    ["오후 9시 30분", [21, 30]],
-    ["오전 9시", [9, 0]],
-    ["오전 12시", [0, 0]],
-    ["오후 12시", [12, 0]],
-    ["9시 30분", [9, 30]],
-    ["9시반", [9, 30]],
-    ["오후 9:30", [21, 30]],
-    ["21시", [21, 0]],
-    ["9：30", [9, 30]],
-  ];
-  for (const [text, [hour, minute]] of cases) {
-    it(`reads ${JSON.stringify(text)} as ${hour}:${minute}`, () => {
-      expect(parseTimeText(text)).toEqual(hm(hour, minute));
-    });
-  }
-
-  const bad = ["", "   ", "abc", "24", "25:00", "24:00", "9:60", "9:3", "12345", "13pm", "0pm", "0am", "오후 13시", "9:30:15:00", "-1", "9 30 40", "pm", "9::30", "1e3", "２５"];
-  for (const text of bad) {
-    it(`refuses ${JSON.stringify(text)}`, () => {
-      expect(parseTimeText(text)).toBeNull();
-    });
-  }
-});
-
-describe("addMinutes", () => {
-  it("adds within the day and refuses crossing midnight", () => {
-    expect(addMinutes(hm(9, 45), 30)).toEqual(hm(10, 15));
-    expect(addMinutes(hm(23, 29), 30)).toEqual(hm(23, 59));
-    expect(addMinutes(hm(23, 30), 30)).toBeNull();
-    expect(addMinutes(hm(0, 10), -30)).toBeNull();
-  });
-});
-
-describe("the 15-minute list", () => {
-  it("has 96 rows from 00:00 to 23:45", () => {
-    const times = listTimes(LIST_STEP);
-    expect(times).toHaveLength(96);
-    expect(times[0]).toEqual(hm(0, 0));
-    expect(times[95]).toEqual(hm(23, 45));
-  });
-
-  it("finds the row at or before a time", () => {
-    expect(listIndexOf(hm(9, 45), 15)).toBe(39);
-    expect(listIndexOf(hm(9, 44), 15)).toBe(38);
-    expect(listIndexOf(hm(0, 0), 15)).toBe(0);
-  });
-
-  it("steps one row, from between rows to the nearer row in that direction, wrapping at both ends", () => {
-    expect(listStep(hm(9, 45), 1, 15)).toEqual(hm(10, 0));
-    expect(listStep(hm(9, 45), -1, 15)).toEqual(hm(9, 30));
-    expect(listStep(hm(9, 37), 1, 15)).toEqual(hm(9, 45));
-    expect(listStep(hm(9, 37), -1, 15)).toEqual(hm(9, 30));
-    expect(listStep(hm(23, 45), 1, 15)).toEqual(hm(0, 0));
-    expect(listStep(hm(0, 0), -1, 15)).toEqual(hm(23, 45));
-  });
-
-  it("skips rows outside min/max and gives null when none is allowed", () => {
-    const allowed = (time: { hour: number; minute: number }) => time.hour >= 9 && time.hour < 17;
-    expect(listStep(hm(16, 45), 1, 15, allowed)).toEqual(hm(9, 0));
-    expect(listStep(hm(9, 0), -1, 15, allowed)).toEqual(hm(16, 45));
-    expect(listStep(hm(9, 0), 1, 15, () => false)).toBeNull();
   });
 });
 
@@ -187,18 +94,6 @@ describe("min/max", () => {
   });
 });
 
-describe("fitMinute", () => {
-  const allowed = (time: { hour: number; minute: number }) => time.hour * 60 + time.minute >= 9 * 60 + 30 && time.hour * 60 + time.minute <= 17 * 60 + 10;
-  it("keeps an allowed minute and otherwise takes the nearest allowed one of that hour", () => {
-    expect(fitMinute(10, 45, allowed)).toBe(45);
-    expect(fitMinute(9, 0, allowed)).toBe(30);
-    expect(fitMinute(17, 45, allowed)).toBe(10);
-  });
-  it("keeps the minute when no minute of the hour is allowed", () => {
-    expect(fitMinute(20, 15, allowed)).toBe(15);
-  });
-});
-
 describe("wheel maths", () => {
   const ROW = 44;
 
@@ -238,6 +133,22 @@ describe("wheel maths", () => {
     expect(settleDuration(440, 2)).toBeLessThan(settleDuration(440, 0.5));
     expect(settleDuration(44 * 200, 0.01)).toBe(900);
     expect(settleDuration(0, 0)).toBe(120);
+  });
+
+  it("reports the value the wheel will settle on, so Done during a glide does not use the old one", () => {
+    // Released slowly on row 5 of the hours: that row's value.
+    expect(settleTarget(44 * 5 + 10, 0, ROW, 24)).toEqual({ index: 5, value: 5 });
+    // A fling carries the wheel on, past the value it had at release...
+    const flung = settleTarget(44 * 5, 1.5, ROW, 60);
+    expect(flung.index).toBe(snapIndex(44 * 5, 1.5, ROW));
+    expect(flung.index).toBeGreaterThan(5);
+    expect(flung.value).toBe(flung.index % 60);
+    expect(flung.value).not.toBe(5);
+    // ...and wraps in both directions.
+    expect(settleTarget(0, -1.5, ROW, 24).value).toBe(wrap(snapIndex(0, -1.5, ROW), 24));
+    expect(settleTarget(-44 * 2 - 30, 0, ROW, 24)).toEqual({ index: -3, value: 21 });
+    // The distance of a fling is capped, and so is the value it can reach.
+    expect(settleTarget(0, 100, ROW, 60, 20)).toEqual({ index: 20, value: 20 });
   });
 
   it("goes to the copy of a value nearest to where the wheel is (wrap-around)", () => {

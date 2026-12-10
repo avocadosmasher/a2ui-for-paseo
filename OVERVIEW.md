@@ -54,6 +54,7 @@ Settings > Plugins > A2UI for Paseo has two settings, stored on the daemon and s
 
 - "Agents started by another agent": "No form tool (recommended for orchestration)" (default) or "Form tool, asked to use it only when told to".
 - "Format taught to agents": A2UI JSON (default) or A2UI Express. The tool accepts both, and forms are always stored as A2UI JSON.
+- "Time picker": "Steppers (− / +)" (default) or "Wheels", for the time in date and time pickers. It applies at once, on every device.
 - The label `a2ui-for-paseo/enabled=true` gives one sub-agent the tool whatever the setting says; `a2ui-for-paseo/enabled=false` turns the plugin off for any agent.
 
 ## Languages

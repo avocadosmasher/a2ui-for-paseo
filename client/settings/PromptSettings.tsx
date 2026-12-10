@@ -10,7 +10,7 @@ import { SettingsAction, SettingsCard, SettingsSection, SettingsSelect } from "@
 import { promptSettings, type PromptFormatSetting, type SubAgentMode } from "../../shared/settings";
 import type { MessageKey } from "../message";
 import { useT } from "../messages";
-import { TimePickerTrialSettings } from "./TimePickerTrialSettings";
+import { TimePickerSettings } from "./TimePickerSettings";
 
 /** The names of the two formats are names: the same in every language. */
 const FORMAT_OPTIONS: readonly { label: string; value: PromptFormatSetting }[] = [
@@ -102,12 +102,12 @@ function FormatControls({ settings, theme, layout }: { settings: ReadySettings }
   );
 }
 
-/** The screen: the prompt settings, then the TRIAL time picker setting (remove with it). */
+/** The screen: the prompt settings, then the time picker setting. */
 export function PromptSettings(props: PluginSurfaceProps) {
   return (
     <>
       <PromptFormatSettings {...props} />
-      <TimePickerTrialSettings />
+      <TimePickerSettings />
     </>
   );
 }
