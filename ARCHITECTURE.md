@@ -1226,7 +1226,16 @@ warning colour from 90 % of the limit, the danger colour above it. A `regex` lim
   from below, `presentationStyle="fullScreen"` on iOS; Android's back button closes it like
   "Done"). A header with the title (the dialog's title) and "Done" ("Close" when read-only),
   then the context line, the input filling the rest, and the footer above the keyboard; the
-  background is the theme's `surface0`. The multiline input is the only scroller and scrolls
+  background is the theme's `surface0`. The header is one 44 pt bar (the title on one line, cut
+  with an ellipsis, and "Done") plus at most one line of context, so the input gets the rest.
+  `editorHeader` (pure, `text-field-logic.ts`) decides what is shown: the context is the list
+  item's heading and is dropped when empty, identical to the title or already inside it
+  (`Note (read-only)` holds `Note`; compared by words, case and spacing aside); a heading that
+  only contains the title's words (`2. CSV export` for `CSV export`) says more and stays. A tap
+  on the title or the context opens the full text in a scrolling panel laid over the top of
+  the input (never in the column, so the input keeps its height; at most half the window and
+  clear of the keyboard, `headerPanelMaxHeight`); a tap outside, the title again or Android's
+  back closes it. A screen reader gets the full title and context on the title's button. The multiline input is the only scroller and scrolls
   itself natively; read-only text is in React Native's `ScrollView`. Why not the host's sheet:
   see "Gestures in the phone sheet".
   - iOS: `SafeAreaView` keeps the status bar and the home indicator clear and
@@ -1251,9 +1260,11 @@ warning colour from 90 % of the limit, the danger colour above it. A `regex` lim
   change is written at once with the same `setValue` as the inline field, so an edit takes
   the normal path (outbox, debounced save, flush on unmount and in the background) and
   closing the editor loses nothing.
-- Its top line names what is answered with the names of the change log
-  (`shared/changes/labels.ts`, `inputLabel`): `2. CSV export › Note`. The item heading is cut
-  when long; the field's own label is kept.
+- In a list item the context line names what is answered with the names of the change log
+  (`shared/changes/labels.ts`, `inputLabel`): the dialog shows `2. CSV export › Note` (the item
+  heading is cut when long; the field's own label is kept), the phone page the heading alone,
+  the title being the field's label. Outside a list there is no such line: it would only repeat
+  the title.
 - On a submitted form it is read-only: selectable text in a scroller, a notice that says so,
   "(read-only)" in the title, and "Close" in place of "Done".
 - A conflict on the field shows in the editor with the same two choices as next to the field; a

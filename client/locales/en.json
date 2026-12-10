@@ -116,6 +116,8 @@
   "editor": {
     "unnamed": "Text",
     "titleReadOnly": "{{name}} (read-only)",
+    "headerOpen": "Show the full title",
+    "headerClose": "Hide the full title",
     "answering": "Answering: {{name}}",
     "otherNamed": "{{name}}: {{other}}",
     "singleLine": "Single-line field: line breaks are not kept.",

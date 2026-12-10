@@ -581,6 +581,74 @@ export function editorTitle(session: Pick<EditorSession, "label" | "other">, edi
   return session.other ? { ...title, other: session.other.label } : title;
 }
 
+/** Text as compared for "is this the same thing said twice": one case, one spacing, one Unicode form. */
+function plainText(text: string): string {
+  return text.normalize("NFKC").replace(/\s+/g, " ").trim().toLocaleLowerCase();
+}
+
+/** A letter or digit of any script; a space, a quotation mark or other punctuation is a word edge. */
+function isWordCharacter(character: string): boolean {
+  if (character === "") return false;
+  const code = character.charCodeAt(0);
+  if (code < 0x80) return /[0-9A-Za-z]/.test(character);
+  // General punctuation, CJK punctuation, brackets and quotation marks of the wide forms.
+  const punctuation = (code >= 0x2000 && code <= 0x206f) || (code >= 0x3000 && code <= 0x303f) || (code >= 0xff00 && code <= 0xff0f) || code === 0xa0 || code === 0xb7;
+  return !punctuation;
+}
+
+/** Whether `inner` occurs in `outer` with a word edge on both sides (so `Q1` is not found in `Q10`). */
+function containsWords(outer: string, inner: string): boolean {
+  for (let at = outer.indexOf(inner); at >= 0; at = outer.indexOf(inner, at + 1)) {
+    if (!isWordCharacter(at === 0 ? "" : outer[at - 1]!) && !isWordCharacter(outer[at + inner.length] ?? "")) return true;
+  }
+  return false;
+}
+
+/**
+ * The context line under an editor's title, or null when it would add nothing. The context is
+ * the heading of the list item the field sits in (`2. CSV export`; "" outside a list). It is
+ * dropped when it is empty, says the same as the title, or is already contained in the title
+ * (the title `Note (read-only)` holds the context `Note`). A context that merely contains the
+ * title's words (`2. CSV export` for the title `CSV export`) says more, so it is kept.
+ */
+export function editorContext(title: string, context: string): string | null {
+  const own = plainText(context);
+  if (own === "") return null;
+  const said = plainText(title);
+  if (own === said || containsWords(said, own)) return null;
+  return context.trim();
+}
+
+/** What the editor's header says: the title, the one context line (or none), and all of it as spoken. */
+export interface EditorHeader {
+  title: string;
+  context: string | null;
+  /** The full text for a screen reader, whatever is cut on screen. */
+  spoken: string;
+}
+
+export function editorHeader(title: string, itemHeading: string): EditorHeader {
+  const context = editorContext(title, itemHeading);
+  return { title, context, spoken: context === null ? title : `${title}. ${context}` };
+}
+
+/** The panel with the full header text is never shorter than this (it scrolls beyond it). */
+export const HEADER_PANEL_MIN_HEIGHT = 96;
+/** The bars of the phone page besides the header's panel and the input: header, footer, paddings. */
+const HEADER_PANEL_RESERVE = 120;
+
+/**
+ * Largest height of the panel that opens over the phone page's input to show the full title and
+ * context: at most half the window, and small enough that the input's minimum height stays
+ * visible below it above the keyboard. It lies over the input, so it never makes it smaller.
+ */
+export function headerPanelMaxHeight(windowHeight: number, keyboardHeight: number): number {
+  if (!(windowHeight > 0)) return HEADER_PANEL_MIN_HEIGHT;
+  const keyboard = keyboardHeight > 0 ? keyboardHeight : 0;
+  const room = Math.floor(windowHeight - keyboard - HEADER_PANEL_RESERVE - EDITOR_MIN_INPUT_HEIGHT);
+  return Math.max(HEADER_PANEL_MIN_HEIGHT, Math.min(Math.floor(windowHeight / 2), room));
+}
+
 /**
  * How long after its form's row disappeared an editor is opened again by another row of
  * the same form (a form moves to a new row when the agent's turn ends: the new row mounts

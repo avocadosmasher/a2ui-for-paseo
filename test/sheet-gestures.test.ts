@@ -44,7 +44,7 @@ describe("large editor: its container", () => {
     expect(modal).toContain('animationType="slide"');
     expect(modal).toContain('presentationStyle="fullScreen"');
     expect(modal).toContain("statusBarTranslucent");
-    expect(modal).toContain("onRequestClose={close}");
+    expect(modal).toContain("onRequestClose={() => (expanded ? setExpanded(false) : close())}");
     expect(page).toMatch(/const close = \(\) => \{\s*Keyboard\.dismiss\(\);\s*onClose\(\);/);
     // Safe area and keyboard: SafeAreaView + KeyboardAvoidingView on iOS, padding on Android.
     expect(page).toMatch(/Platform\.OS === "ios" \? \([\s\S]*<SafeAreaView[\s\S]*<KeyboardAvoidingView behavior="padding"[\s\S]*<AndroidPage/);
@@ -53,8 +53,8 @@ describe("large editor: its container", () => {
     expect(android).toContain("paddingBottom: pageBottomPadding(keyboard, rest.current, height, inset)");
     // The theme's surface is the page's background, and the header has the title and "Done".
     expect(page).toContain("backgroundColor: theme.colors.surface0");
-    expect(page).toContain("<AndroidPage background={theme.colors.surface0}>");
-    expect(page).toMatch(/<Text selectable accessibilityRole="header"[^>]*>\s*\{title\}/);
+    expect(page).toContain("<AndroidPage background={theme.colors.surface0}>{content}</AndroidPage>");
+    expect(page).toMatch(/<Text numberOfLines=\{1\}[^>]*>\s*\{header\.title\}/);
     expect(page).toContain('<DoneButton editable={editable} onPress={close} alignSelf="center" />');
   });
 

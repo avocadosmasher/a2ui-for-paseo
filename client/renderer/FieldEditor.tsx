@@ -2,8 +2,10 @@
  * The large text editor of a form, with one big input for a `shortText` or `longText` field.
  * Where it is drawn depends on the platform (`editorContainer`):
  * - iOS and Android: a full-screen page in React Native's own `Modal` (`EditorPage`): a header
- *   with the title and "Done", the context line, the input filling the rest, the footer above
- *   the keyboard. The multiline input is the only scroller and scrolls itself natively. The
+ *   bar with the title (one line, cut with an ellipsis) and "Done", under it at most one line of
+ *   context (`editorHeader`: the item's heading, and only when the title does not say it), the
+ *   input filling the rest, the footer above the keyboard. A tap on the title or the context
+ *   opens the full text in a scrolling panel laid over the page, so the input never shrinks. The multiline input is the only scroller and scrolls itself natively. The
  *   host's `Modal` is a bottom sheet on a phone whose content drag moves the sheet, and the SDK
  *   gives a plugin no way to stop that (see "Gestures in the phone sheet" in ARCHITECTURE.md).
  * - Web (the desktop app, browsers): Paseo's `Modal` dialog, whose input scrolls itself.
@@ -24,7 +26,8 @@
  * came from elsewhere (`noteModelText`), by mounting the input again with that text.
  *
  * Dialog layout: the body is not the modal's scroller (`scrollable={false}`), so it fills the
- * height the host gives it; the input takes all the room between the context line and the
+ * height the host gives it; the input takes all the room between the context line (drawn only
+ * when `editorHeader` has one: the title is not repeated) and the
  * footer. While an on-screen keyboard shows, its height is also capped by
  * `editorInputBounds`, so "Done", the counter and the check messages stay above the keyboard.
  *
@@ -67,11 +70,13 @@ import {
   counterOf,
   EDITOR_MIN_INPUT_HEIGHT,
   editorContainer,
+  editorHeader,
   editorInputBounds,
   editorTitle,
   editorView,
   HOST_KEYBOARD_HIDE_EVENTS,
   HOST_KEYBOARD_SHOW_EVENTS,
+  headerPanelMaxHeight,
   hostKeyboardHeight,
   lengthLimit,
   navigationBarInset,
@@ -83,6 +88,7 @@ import {
   valueToStore,
   type EditorEcho,
   type EditorSession,
+  type EditorHeader,
   type EditorView,
   type FieldInfo,
 } from "../components/text-field-logic";
@@ -152,10 +158,14 @@ function usePageKeyboardHeight(): number {
   return height;
 }
 
+/** The keyboard's height over the phone page: Android reads the page's own window, iOS the app's. */
+const usePhoneKeyboardHeight = Platform.OS === "android" ? usePageKeyboardHeight : useKeyboardHeight;
+
 function EditorBody({
   session,
   view,
   field,
+  context,
   onDone,
   page,
   inputRef,
@@ -163,6 +173,11 @@ function EditorBody({
   session: EditorSession;
   view: EditorView;
   field: FieldInfo | null;
+  /**
+   * The item heading to show above the input (`editorHeader`), or null when the title already
+   * says it. Only the dialog draws it; the phone page's header has it.
+   */
+  context: string | null;
   onDone(): void;
   /** Drawn on the phone page: the header has "Done", and the input simply fills the page. */
   page: boolean;
@@ -254,22 +269,20 @@ function EditorBody({
 
   return (
     <View style={{ flex: 1, minHeight: 0, gap: 8 }}>
-      {/* What is being answered: the item's heading (cut when long) and the field's own name (kept). */}
-      <View accessible accessibilityRole="text" accessibilityLabel={t("editor.answering", { name: fullName })} style={{ flexDirection: "row", alignItems: "center" }}>
-        {prefix ? (
-          <>
-            <Text selectable numberOfLines={1} style={[small, { flexShrink: 1, minWidth: 0, fontSize: FONT_CAPTION }]}>
-              {prefix}
-            </Text>
-            <Text selectable style={[small, { fontSize: FONT_CAPTION }]}>
-              {LABEL_SEPARATOR}
-            </Text>
-          </>
-        ) : null}
-        <Text selectable numberOfLines={1} style={[small, { fontSize: FONT_CAPTION, fontWeight: "600", color: theme.colors.foreground, flexShrink: prefix ? 0 : 1, maxWidth: prefix ? "60%" : "100%" }]}>
-          {name}
-        </Text>
-      </View>
+      {/* The dialog's context line: the item's heading (cut when long) and the field's own name (kept); none when the title says it all. */}
+      {page || context === null ? null : (
+        <View accessible accessibilityRole="text" accessibilityLabel={t("editor.answering", { name: fullName })} style={{ flexDirection: "row", alignItems: "center" }}>
+          <Text selectable numberOfLines={1} style={[small, { flexShrink: 1, minWidth: 0, fontSize: FONT_CAPTION }]}>
+            {prefix}
+          </Text>
+          <Text selectable style={[small, { fontSize: FONT_CAPTION }]}>
+            {LABEL_SEPARATOR}
+          </Text>
+          <Text selectable numberOfLines={1} style={[small, { fontSize: FONT_CAPTION, fontWeight: "600", color: theme.colors.foreground, flexShrink: 0, maxWidth: "60%" }]}>
+            {name}
+          </Text>
+        </View>
+      )}
 
       {session.singleLine && view.editable ? (
         // Why Return does not start a new line in this large editor.
@@ -418,7 +431,7 @@ const PAGE_ORIENTATIONS = ["portrait", "portrait-upside-down", "landscape", "lan
 function EditorPage({
   context,
   open,
-  title,
+  header,
   editable,
   onClose,
   inputRef,
@@ -426,13 +439,21 @@ function EditorPage({
 }: {
   context: RenderContextValue;
   open: boolean;
-  title: string;
+  header: EditorHeader;
   editable: boolean;
   onClose(): void;
   inputRef: RefObject<NativeTextInput | null>;
   children: ReactNode;
 }) {
-  const { theme } = context;
+  const { theme, t } = context;
+  const { height: windowHeight } = useWindowDimensions();
+  const keyboard = usePhoneKeyboardHeight();
+  // The title and the context are cut to one line each; a tap opens all of it in a panel over the page.
+  const [expanded, setExpanded] = useState(false);
+  const [barHeight, setBarHeight] = useState(0);
+  useEffect(() => {
+    if (!open) setExpanded(false);
+  }, [open]);
   const close = () => {
     Keyboard.dismiss();
     onClose();
@@ -445,26 +466,69 @@ function EditorPage({
     if (Platform.OS === "android" && input.isFocused()) input.blur();
     input.focus();
   };
-  const header = (
-    <View
-      style={{
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 12,
-        paddingLeft: 16,
-        paddingRight: 12,
-        paddingVertical: 6,
-        borderBottomWidth: StyleSheet.hairlineWidth,
-        borderBottomColor: theme.colors.border,
-      }}
-    >
-      <Text selectable accessibilityRole="header" numberOfLines={2} style={{ flex: 1, minWidth: 0, color: theme.colors.foreground, fontSize: 17, fontWeight: "600" }}>
-        {title}
-      </Text>
-      <DoneButton editable={editable} onPress={close} alignSelf="center" />
+  const toggle = () => setExpanded((value) => !value);
+  const small = { color: theme.colors.foregroundMuted, fontSize: FONT_CAPTION };
+  const hint = expanded ? t("editor.headerClose") : t("editor.headerOpen");
+  // One bar: the title on one line and "Done"; under it at most one line of context.
+  const bar = (
+    <View onLayout={(event) => setBarHeight(event.nativeEvent.layout.height)} style={{ borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: theme.colors.border }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 12, paddingLeft: 16, paddingRight: 12, paddingVertical: 2 }}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={header.spoken}
+          accessibilityHint={hint}
+          accessibilityState={{ expanded }}
+          onPress={toggle}
+          style={{ flex: 1, minWidth: 0, minHeight: MIN_TOUCH, flexDirection: "row", alignItems: "center", gap: 6 }}
+        >
+          <Text numberOfLines={1} ellipsizeMode="tail" style={{ flexShrink: 1, color: theme.colors.foreground, fontSize: 17, fontWeight: "600" }}>
+            {header.title}
+          </Text>
+          <SafeIcon name={expanded ? "ChevronUp" : "ChevronDown"} size={16} color={theme.colors.foregroundMuted} />
+        </Pressable>
+        <DoneButton editable={editable} onPress={close} alignSelf="center" />
+      </View>
+      {header.context !== null ? (
+        // Touch only: a screen reader has the full text on the title's button.
+        <Pressable accessible={false} importantForAccessibility="no" onPress={toggle} style={{ paddingHorizontal: 16, paddingBottom: 6 }}>
+          <Text numberOfLines={1} ellipsizeMode="tail" style={small}>
+            {header.context}
+          </Text>
+        </Pressable>
+      ) : null}
     </View>
   );
-  const body = <View style={{ flex: 1, minHeight: 0, paddingHorizontal: 12, paddingTop: 12, paddingBottom: 8 }}>{children}</View>;
+  // The full text lies over the top of the input and the rest dims; the input keeps its height.
+  const panel = expanded ? (
+    <View style={{ position: "absolute", top: barHeight, left: 0, right: 0, bottom: 0 }}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={t("editor.headerClose")}
+        onPress={() => setExpanded(false)}
+        style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, backgroundColor: "rgba(0,0,0,0.35)" }}
+      />
+      <View style={{ backgroundColor: theme.colors.surface1, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: theme.colors.border }}>
+        <PageScrollView style={{ maxHeight: headerPanelMaxHeight(windowHeight, keyboard) }} contentContainerStyle={{ padding: 16, gap: 8 }}>
+          <Text selectable style={{ color: theme.colors.foreground, fontSize: 17, fontWeight: "600" }}>
+            {header.title}
+          </Text>
+          {header.context !== null ? (
+            <Text selectable style={{ color: theme.colors.foregroundMuted, fontSize: FONT_CAPTION }}>
+              {header.context}
+            </Text>
+          ) : null}
+        </PageScrollView>
+      </View>
+    </View>
+  ) : null;
+  const body = <View style={{ flex: 1, minHeight: 0, paddingHorizontal: 12, paddingTop: 8, paddingBottom: 8 }}>{children}</View>;
+  const content = (
+    <View style={{ flex: 1 }}>
+      {bar}
+      {body}
+      {panel}
+    </View>
+  );
   return (
     <NativeModal
       visible={open}
@@ -472,7 +536,7 @@ function EditorPage({
       presentationStyle="fullScreen"
       statusBarTranslucent
       supportedOrientations={[...PAGE_ORIENTATIONS]}
-      onRequestClose={close}
+      onRequestClose={() => (expanded ? setExpanded(false) : close())}
       onShow={onShow}
     >
       <RenderContext.Provider value={context}>
@@ -480,16 +544,12 @@ function EditorPage({
           <View style={{ flex: 1, backgroundColor: theme.colors.surface0 }}>
             <SafeAreaView style={{ flex: 1 }}>
               <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
-                {header}
-                {body}
+                {content}
               </KeyboardAvoidingView>
             </SafeAreaView>
           </View>
         ) : (
-          <AndroidPage background={theme.colors.surface0}>
-            {header}
-            {body}
-          </AndroidPage>
+          <AndroidPage background={theme.colors.surface0}>{content}</AndroidPage>
         )}
       </RenderContext.Provider>
     </NativeModal>
@@ -532,15 +592,17 @@ export function FieldEditor({ context, editor }: { context: RenderContextValue; 
   const name =
     title?.other !== undefined ? otherEditorName(title.name ?? "", otherRowLabel(title.other, t("choice.other")), t) : (title?.name ?? t("editor.unnamed"));
   const heading = title?.readOnly ? t("editor.titleReadOnly", { name }) : name;
+  // The item's heading, as one more line only where the title does not already say it.
+  const header = editorHeader(heading, session ? renderLabel(session.prefixLabel, context.stored) : "");
   const inputRef = useRef<NativeTextInput | null>(null);
-  // While the page slides away its session is gone: keep the heading it showed.
-  const shown = useRef({ heading, editable: true });
-  if (session && view) shown.current = { heading, editable: view.editable };
+  // While the page slides away its session is gone: keep the header it showed.
+  const shown = useRef({ header, editable: true });
+  if (session && view) shown.current = { header, editable: view.editable };
 
   if (CONTAINER === "page") {
     return (
-      <EditorPage context={context} open={session !== null} title={shown.current.heading} editable={shown.current.editable} onClose={editor.close} inputRef={inputRef}>
-        {session && view ? <EditorBody session={session} view={view} field={field} onDone={editor.close} page inputRef={inputRef} /> : null}
+      <EditorPage context={context} open={session !== null} header={shown.current.header} editable={shown.current.editable} onClose={editor.close} inputRef={inputRef}>
+        {session && view ? <EditorBody session={session} view={view} field={field} context={header.context} onDone={editor.close} page inputRef={inputRef} /> : null}
       </EditorPage>
     );
   }
@@ -555,7 +617,7 @@ export function FieldEditor({ context, editor }: { context: RenderContextValue; 
       <Modal.Content scrollable={false} contentContainerStyle={{ padding: context.layout.compact ? 12 : 20, gap: 0 }}>
         {/* The host may draw the modal outside this React subtree; hand the form context over explicitly. */}
         <RenderContext.Provider value={context}>
-          {session && view ? <EditorBody session={session} view={view} field={field} onDone={editor.close} page={false} /> : null}
+          {session && view ? <EditorBody session={session} view={view} field={field} context={header.context} onDone={editor.close} page={false} /> : null}
         </RenderContext.Provider>
       </Modal.Content>
     </Modal>
