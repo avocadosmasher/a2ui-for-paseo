@@ -125,6 +125,28 @@ export function editorInputBounds(windowHeight: number, keyboardHeight: number):
   };
 }
 
+/**
+ * What scrolls the large editor's text.
+ * - `scroller` (iOS, Android): the host's `ScrollView`, with the input inside it growing with
+ *   its text and never scrolling itself. On a phone the editor is a bottom sheet whose drag
+ *   follows the scroll position of the scrollers registered with it, which the SDK's
+ *   `ScrollView` is and a text input is not: with the text scrolling inside the input, a
+ *   swipe down in a scrolled text dragged the sheet instead of scrolling the text back.
+ * - `input` (web: the desktop dialog, browsers): the `textarea` scrolls itself, as before.
+ */
+export function editorScrollOwner(platform: string): "scroller" | "input" {
+  return platform === "web" ? "input" : "scroller";
+}
+
+/**
+ * Whether an edit was typed with the caret at the end of the text (`selectionEnd`, null when
+ * not reported yet, against the length before the edit). The editor's scroller then follows
+ * the growing text so the caret stays in view.
+ */
+export function typedAtEnd(selectionEnd: number | null, previousLength: number): boolean {
+  return selectionEnd !== null && selectionEnd >= previousLength;
+}
+
 // ---------------------------------------------------------------------------------------
 // Single-line values
 

@@ -1218,7 +1218,10 @@ dialog on wide windows, a sheet on compact ones. The body is not the modal's scr
 room between the context line and the footer. While an on-screen keyboard shows, the
 input's height is also capped at window height − keyboard − 260 pt of chrome, at least four
 lines (`editorInputBounds`), so the counter, the check messages and "Done" end above the
-keyboard whether or not the host moves the sheet.
+keyboard whether or not the host moves the sheet. On iOS and Android the text area is the
+SDK's `ScrollView` holding an input that grows with its text and never scrolls itself
+(`editorScrollOwner`), and text typed at the end scrolls it along (`typedAtEnd`); on the web
+the input scrolls itself. See "Gestures in the phone sheet".
 
 - The editor's input holds the text being typed and nothing else is kept there: every
   change is written at once with the same `setValue` as the inline field, so an edit takes
@@ -1389,6 +1392,25 @@ module). Rows are virtualised, so nothing important lives only in component stat
 edits are kept in the surface's outbox, saved when a row unmounts or the app goes to the
 background (`AppState`), and shown again by the next row of the same form.
 
+## Gestures in the phone sheet
+
+On a phone the host draws `Modal` as a gorhom bottom sheet (`@gorhom/bottom-sheet` 5,
+snap points 65 % and 90 %, pan down to close). Its content drag moves the sheet on any
+finger movement; the SDK offers no prop to turn that off or to register a drag with it.
+What it does offer, and what the plugin uses (`test/sheet-gestures.test.ts`):
+
+- The SDK's `ScrollView` is the sheet's own scroller in a sheet (`BottomSheetScrollView`).
+  The sheet follows its scroll position: a swipe down scrolls the content back before it
+  moves the sheet. A view that scrolls by itself (a text input) is unknown to the sheet,
+  which then took a swipe down in a scrolled text as a drag of the sheet. The large editor's
+  text is therefore scrolled by that `ScrollView`. As everywhere in Paseo's sheets, the
+  content scrolls only once the sheet is fully open; the keyboard opens it fully.
+- A JS responder that blocks native gestures cancels the sheet's drag if the drag has not
+  started yet (Gesture Handler's `handleSetJSResponder`). The wheels claim the touch when
+  the finger lands, on phones only, so a fast swipe reaches them before it reaches the
+  sheet's threshold. It is a race the wheel now starts one move earlier, not a lock: a
+  swipe faster than one JS frame can still move the sheet.
+
 ## Time picker trial (temporary)
 
 Until the owner picks one, the time part of the `DateTimeInput` picker has four candidates,
@@ -1401,7 +1423,9 @@ own host-scoped document `time-picker-trial` (`trial-setting.ts`), read only by 
 stored value, `min`/`max` and the catalog schema are untouched. The wheels use
 `PanResponder` + `Animated` and, on the web, `attachWebInput` in `client/web.ts` (a non-passive
 wheel listener on the wheel itself); with them the picker's body is its own `ScrollView`,
-locked while a finger is on a wheel. Remove the losing candidates, the document, its settings
+locked while a finger is on a wheel. On a phone a wheel takes the touch as soon as the finger
+lands (`wheelClaimsOnTouch`) and taps its rows itself (`isWheelTap`, `wheelTapAction`): see
+"Gestures in the phone sheet". Remove the losing candidates, the document, its settings
 row and the `settings.timePicker*` messages once one is chosen.
 
 ## Commands

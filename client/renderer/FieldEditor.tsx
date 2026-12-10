@@ -17,14 +17,20 @@
  * came from elsewhere (`noteModelText`), by mounting the input again with that text.
  *
  * Layout: the body is not the modal's scroller (`scrollable={false}`), so it fills the
- * height the host gives it; the input takes all the room between the context line and the
- * footer and scrolls inside itself. While an on-screen keyboard shows, the input's height
- * is also capped by `editorInputBounds`, so "Done", the counter and the check messages stay
- * above the keyboard whether or not the host moves the sheet.
+ * height the host gives it; the text area takes all the room between the context line and
+ * the footer. While an on-screen keyboard shows, its height is also capped by
+ * `editorInputBounds`, so "Done", the counter and the check messages stay above the keyboard
+ * whether or not the host moves the sheet.
+ *
+ * What scrolls the text (`editorScrollOwner`): on iOS and Android the text area is the SDK's
+ * `ScrollView` and the input inside it grows with its text (`scrollEnabled={false}`). The
+ * phone's bottom sheet lets a swipe scroll only a scroller registered with it, which that
+ * `ScrollView` is; a text scrolling inside the input itself was dragged with the sheet. On
+ * the web (desktop dialog, browsers) the input scrolls itself, as before.
  */
 import { Modal, ScrollView, TextInput } from "@getpaseo/plugin/client/ui";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Keyboard, Platform, Pressable, Text, View, useWindowDimensions } from "react-native";
+import { Keyboard, Platform, Pressable, Text, View, useWindowDimensions, type ScrollView as NativeScrollView } from "react-native";
 import { CHECKS_KEY } from "../../shared/a2ui/spec";
 import { displayText } from "../../shared/changes/display";
 import { matchesHash } from "../../shared/changes/hash";
@@ -38,6 +44,7 @@ import { FieldFooter, SafeIcon } from "../components/shared";
 import {
   counterOf,
   editorInputBounds,
+  editorScrollOwner,
   editorTitle,
   editorView,
   lengthLimit,
@@ -45,6 +52,7 @@ import {
   noteModelText,
   SINGLE_LINE_INPUT,
   startEditorEcho,
+  typedAtEnd,
   valueToStore,
   type EditorEcho,
   type EditorSession,
@@ -145,11 +153,27 @@ function EditorBody({ session, view, field, onDone }: { session: EditorSession; 
     setValue(path, next);
   };
 
+  // Where the text scrolls (see the file comment). With the scroller, text typed at the end
+  // scrolls it along so the caret stays in view (Android does this natively, iOS may not).
+  const scrollOwner = editorScrollOwner(Platform.OS);
+  const scroller = useRef<NativeScrollView | null>(null);
+  const inputText = useRef({ key: mounted.key, text: mounted.text });
+  if (inputText.current.key !== mounted.key) inputText.current = { key: mounted.key, text: mounted.text };
+  const selectionEnd = useRef<number | null>(null);
+  const follow = useRef({ pending: false, height: 0 });
+  const onContentSizeChange = (_width: number, height: number) => {
+    const grew = height > follow.current.height;
+    if (follow.current.pending && grew) scroller.current?.scrollToEnd({ animated: false });
+    follow.current = { pending: false, height };
+  };
+
   const done = () => {
     Keyboard.dismiss();
     onDone();
   };
   const onChangeText = (next: string) => {
+    follow.current.pending = typedAtEnd(selectionEnd.current, inputText.current.text.length);
+    inputText.current = { key: mounted.key, text: next };
     if (!view.editable || session.path === null) return;
     const current = echo.current ?? startEditorEcho(modelText);
     // Stored exactly as the input reports it, on every change (see `valueToStore`).
@@ -161,6 +185,25 @@ function EditorBody({ session, view, field, onDone }: { session: EditorSession; 
     // Only a line break added to a one-line value is not kept as typed: show the kept text.
     const kept = value ?? current.shown;
     if (kept !== next) setMounted((previous) => ({ key: previous.key + 1, text: kept }));
+  };
+
+  const inputBorder = showErrors && failures.length ? theme.colors.statusDanger : theme.colors.border;
+  const inputPadding = { paddingHorizontal: 12, paddingTop: 10, paddingBottom: 10 };
+  // The input's props on either layout; its `key` is set on the element (see `mounted`).
+  const inputProps = {
+    defaultValue: mounted.text,
+    onChangeText,
+    onSelectionChange: (event: { nativeEvent: { selection: { end: number } } }) => {
+      selectionEnd.current = event.nativeEvent.selection.end;
+    },
+    placeholder,
+    placeholderTextColor: theme.colors.foregroundMuted,
+    accessibilityLabel: fullName,
+    multiline: true,
+    ...(session.singleLine ? SINGLE_LINE_INPUT : null),
+    autoFocus: true,
+    autoCapitalize: "sentences" as const,
+    textAlignVertical: "top" as const,
   };
 
   return (
@@ -243,31 +286,20 @@ function EditorBody({ session, view, field, onDone }: { session: EditorSession; 
       ) : null}
 
       {view.editable ? (
-        <TextInput
-          key={mounted.key}
-          defaultValue={mounted.text}
-          onChangeText={onChangeText}
-          placeholder={placeholder}
-          placeholderTextColor={theme.colors.foregroundMuted}
-          accessibilityLabel={fullName}
-          multiline
-          {...(session.singleLine ? SINGLE_LINE_INPUT : null)}
-          autoFocus
-          autoCapitalize="sentences"
-          textAlignVertical="top"
-          style={[
-            box,
-            text,
-            size,
-            {
-              paddingHorizontal: 12,
-              paddingTop: 10,
-              paddingBottom: 10,
-              borderColor: showErrors && failures.length ? theme.colors.statusDanger : theme.colors.border,
-              backgroundColor: theme.colors.surface2,
-            },
-          ]}
-        />
+        scrollOwner === "scroller" ? (
+          // The SDK's scroller scrolls the text, so the phone's sheet knows how far it is scrolled.
+          <ScrollView
+            ref={scroller}
+            style={[box, size, { borderColor: inputBorder, backgroundColor: theme.colors.surface2 }]}
+            contentContainerStyle={{ flexGrow: 1 }}
+            keyboardShouldPersistTaps="handled"
+            onContentSizeChange={onContentSizeChange}
+          >
+            <TextInput key={mounted.key} {...inputProps} scrollEnabled={false} style={[text, inputPadding, { flexGrow: 1 }]} />
+          </ScrollView>
+        ) : (
+          <TextInput key={mounted.key} {...inputProps} style={[box, text, size, inputPadding, { borderColor: inputBorder, backgroundColor: theme.colors.surface2 }]} />
+        )
       ) : (
         // Read-only: plain selectable text in a scroller, so a long answer can be read and copied.
         <ScrollView

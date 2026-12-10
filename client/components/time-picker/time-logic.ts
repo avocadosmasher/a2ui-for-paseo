@@ -199,6 +199,31 @@ export function settleDuration(distance: number, velocity: number): number {
   return Math.round(Math.max(MIN_SETTLE_MS, Math.min(MAX_SETTLE_MS, ms)));
 }
 
+/**
+ * Whether a wheel takes a touch as soon as the finger lands (iOS, Android) rather than once it
+ * has moved. On a phone the picker is a bottom sheet whose own drag starts on any finger
+ * movement; a wheel stops it only by becoming the touch's responder first (its responder
+ * blocks native gestures, which cancels the sheet's drag while that has not started). Claimed
+ * on the first move, a fast swipe reached the sheet's threshold before the claim arrived and
+ * moved the sheet. On the web (mouse, trackpad) the wheel keeps claiming on the move.
+ */
+export function wheelClaimsOnTouch(platform: string): boolean {
+  return platform !== "web";
+}
+
+/** Finger travel (px) under which a touch a wheel took on landing is a tap on a row, not a drag. */
+export const WHEEL_TAP_SLOP = 8;
+
+/** Whether a released touch that moved by `dx`, `dy` is a tap. */
+export function isWheelTap(dx: number, dy: number): boolean {
+  return Math.abs(dx) < WHEEL_TAP_SLOP && Math.abs(dy) < WHEEL_TAP_SLOP;
+}
+
+/** What a tap on row `row` does: the centre row opens typing, another row is brought to the centre (`rows` from `target`, the row the wheel is going to). */
+export function wheelTapAction(row: number, centre: number, target: number): { type: "type" } | { type: "move"; rows: number } {
+  return row === centre ? { type: "type" } : { type: "move", rows: row - target };
+}
+
 /** The row showing `value` nearest to row `from` (the wheel never spins the long way round). */
 export function nearestIndexFor(value: number, from: number, size: number): number {
   const base = from - wrap(from, size) + value;

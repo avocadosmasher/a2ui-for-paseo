@@ -8,9 +8,11 @@
  * one Animated offset. A release flings with exponential decay and glides to the nearest row
  * with an ease-out whose starting speed matches the finger (`snapIndex`, `settleDuration`).
  *
- * - Phone: the wheel claims a drag only when it is mostly vertical and starts inside it, and
- *   does not give it up; while a finger is on a wheel the picker's own scroller is locked
- *   (`onGrab`). Tap a row to bring it to the centre; tap the centre to type.
+ * - Phone: the wheel takes the touch as soon as a finger lands on it and does not give it up
+ *   (`wheelClaimsOnTouch`): its responder blocks native gestures, which cancels the bottom
+ *   sheet's drag before a fast swipe can start it. A tap is then the wheel's own (`isWheelTap`,
+ *   the row from the row's `onTouchStart`). While a finger is on a wheel the picker's own
+ *   scroller is locked (`onGrab`). Tap a row to bring it to the centre; tap the centre to type.
  * - Desktop: mouse wheel / trackpad (one row per notch, small deltas accumulate), click a row,
  *   Tab to a wheel and use Up/Down, PageUp/PageDown, Home/End, or type digits.
  * - The keyboard button swaps the wheels for two typed fields (as Material 3's scroll time
@@ -19,13 +21,27 @@
  *   and activate (type).
  */
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Animated, Easing, PanResponder, Pressable, Text, View } from "react-native";
+import { Animated, Easing, PanResponder, Platform, Pressable, Text, View } from "react-native";
 import { attachWebInput } from "../../web";
 import type { Translate } from "../../message";
 import type { Theme } from "../../renderer/context";
 import { MIN_TOUCH } from "../../renderer/styles";
 import { Colon, TrialIconButton, TypedTimeFields, type TimePartProps } from "./parts";
-import { hourHasAllowed, nearestIndexFor, settleDuration, snapIndex, two, typeDigit, wheelIndexAt, wheelKey, wheelSteps, wrap } from "./time-logic";
+import {
+  hourHasAllowed,
+  isWheelTap,
+  nearestIndexFor,
+  settleDuration,
+  snapIndex,
+  two,
+  typeDigit,
+  wheelClaimsOnTouch,
+  wheelIndexAt,
+  wheelKey,
+  wheelSteps,
+  wheelTapAction,
+  wrap,
+} from "./time-logic";
 
 const ROW = MIN_TOUCH;
 const VISIBLE = 5;
@@ -33,6 +49,8 @@ const VISIBLE = 5;
 const SPAN = 5;
 /** Typed digits on a focused wheel belong together for this long. */
 const TYPE_PAUSE_MS = 1000;
+/** Phones: the wheel takes a touch when the finger lands (see the file comment). */
+const CLAIM_ON_TOUCH = wheelClaimsOnTouch(Platform.OS);
 
 interface WheelProps {
   value: number;
@@ -62,6 +80,8 @@ function Wheel(props: WheelProps) {
   const wheelRest = useRef(0);
   const typed = useRef({ buffer: "", at: 0 });
   const element = useRef<View | null>(null);
+  /** The row the finger landed on (a tap on a wheel that took the touch on landing). */
+  const touchedRow = useRef<number | null>(null);
 
   useEffect(() => {
     const id = offset.addListener(({ value: y }) => {
@@ -101,8 +121,14 @@ function Wheel(props: WheelProps) {
     if (next !== live.current.value) live.current.onChange(next);
   };
   const moveTo = (next: number) => moveBy(nearestIndexFor(next, target.current, live.current.size) - target.current);
-  const moves = useRef({ moveBy, moveTo });
-  moves.current = { moveBy, moveTo };
+  /** A tap on row `index`: the centre row opens typing, another row comes to the centre. */
+  const tapRow = (index: number) => {
+    const action = wheelTapAction(index, centreRef.current, target.current);
+    if (action.type === "type") live.current.onType();
+    else moveBy(action.rows);
+  };
+  const moves = useRef({ moveBy, moveTo, tapRow });
+  moves.current = { moveBy, moveTo, tapRow };
 
   // A value set elsewhere ("Now", the typed fields): glide the short way round to it.
   useEffect(() => {
@@ -116,7 +142,8 @@ function Wheel(props: WheelProps) {
       glideRef.current(snapIndex(position.current, velocity, ROW), velocity, true);
     };
     return PanResponder.create({
-      onStartShouldSetPanResponder: () => false,
+      onStartShouldSetPanResponder: () => CLAIM_ON_TOUCH,
+      onStartShouldSetPanResponderCapture: () => CLAIM_ON_TOUCH,
       onMoveShouldSetPanResponder: vertical,
       onMoveShouldSetPanResponderCapture: vertical,
       onPanResponderTerminationRequest: () => false,
@@ -127,8 +154,20 @@ function Wheel(props: WheelProps) {
         live.current.onGrab?.(true);
       },
       onPanResponderMove: (_event, gesture) => offset.setValue(dragStart.current - gesture.dy),
-      onPanResponderRelease: (_event, gesture) => release(-gesture.vy),
-      onPanResponderTerminate: () => release(0),
+      onPanResponderRelease: (_event, gesture) => {
+        const row = touchedRow.current;
+        touchedRow.current = null;
+        if (CLAIM_ON_TOUCH && row !== null && isWheelTap(gesture.dx, gesture.dy)) {
+          live.current.onGrab?.(false);
+          moves.current.tapRow(row);
+          return;
+        }
+        release(-gesture.vy);
+      },
+      onPanResponderTerminate: () => {
+        touchedRow.current = null;
+        release(0);
+      },
     });
   }, [offset]);
 
@@ -223,9 +262,10 @@ function Wheel(props: WheelProps) {
               // Each row is reached through the wheel's own adjustable element.
               accessible={false}
               importantForAccessibility="no"
-              onPress={() => {
-                if (index === centreRef.current) live.current.onType();
-                else moves.current.moveBy(index - target.current);
+              // The web's tap; on a phone the wheel holds the touch and taps the row itself.
+              onPress={() => moves.current.tapRow(index)}
+              onTouchStart={() => {
+                touchedRow.current = index;
               }}
               style={{ position: "absolute", top: slot * ROW, left: 0, right: 0, height: ROW, alignItems: "center", justifyContent: "center" }}
             >
