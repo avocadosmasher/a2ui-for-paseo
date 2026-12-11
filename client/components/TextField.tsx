@@ -174,6 +174,7 @@ function GrowingTextField({ def, scope, a11y, variant }: ComponentProps & { vari
             minHeight={heights.min}
             maxHeight={heights.max}
             paddingRight={MIN_TOUCH}
+            multiline={variant === "longText"}
             onPress={() => openEditor({ componentId: def.id, scopePath: scope.scopePath, indexStack: scope.indexStack })}
           />
         ) : (

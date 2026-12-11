@@ -30,6 +30,7 @@ export function PressField({
   minHeight = MIN_TOUCH,
   maxHeight,
   paddingRight = 12,
+  multiline = false,
   onPress,
 }: {
   /** The field's name for a screen reader (its label, or the question's title). */
@@ -49,6 +50,8 @@ export function PressField({
   maxHeight?: number;
   /** Room on the right, e.g. for the expand button laid over the box. */
   paddingRight?: number;
+  /** A multi-line field: text starts at the top left, as the inline input's did (`textAlignVertical="top"`); a one-line field is centred. */
+  multiline?: boolean;
   onPress(): void;
 }) {
   const { theme, t } = useRenderContext();
@@ -66,7 +69,7 @@ export function PressField({
       style={({ pressed }) => ({
         minHeight,
         maxHeight,
-        justifyContent: "center",
+        justifyContent: multiline ? "flex-start" : "center",
         paddingLeft: 12,
         paddingRight,
         paddingVertical: TEXT_PADDING_VERTICAL,

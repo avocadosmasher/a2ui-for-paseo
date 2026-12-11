@@ -308,3 +308,10 @@ describe("phone input rule: one tap opens the keyboard", () => {
     expect(editorSource).toContain('const DOCK_BACKDROP = "rgba(0,0,0,0.5)";');
   });
 });
+
+describe("the phone field keeps the inline input's text alignment", () => {
+  it("a longText starts at the top left; one-line fields are centred", () => {
+    expect(pressFieldSource).toMatch(/justifyContent: multiline \? "flex-start" : "center"/);
+    expect(textFieldSource).toMatch(/multiline=\{variant === "longText"\}/);
+  });
+});
