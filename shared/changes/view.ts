@@ -8,6 +8,7 @@
  * (`./diff.ts`). Nothing here is stored: a view is always recomputed from a surface state,
  * so both sides of a comparison hold the full texts.
  */
+import { inputProperties } from "../a2ui/catalogs";
 import { CHECKS_KEY } from "../a2ui/spec";
 import { createScope } from "../eval/evaluate";
 import type { FunctionRegistry } from "../functions/types";
@@ -41,6 +42,11 @@ export interface ViewSlot {
   text: string;
   /** Absolute data path when the slot is a plain `@path` binding. */
   path: string | null;
+  /**
+   * The slot is one of the component's input properties (`inputProperties`: an input's
+   * `value`, a `DateRangeInput`'s `start` and `end`): with a `path`, the user edits it.
+   */
+  input: boolean;
   /** Template lists this slot sits inside (outermost first). */
   lists: readonly string[];
 }
@@ -126,6 +132,7 @@ export function computeView(state: SurfaceState, functions: FunctionRegistry): V
           shown,
           text,
           path: boundDataPath(raw, scope.scopePath),
+          input: inputProperties(def.component).includes(propPath),
           lists,
         };
         view.slots.set(slot.key, slot);
@@ -214,22 +221,22 @@ export function slotTextWith(
   return displayValue(def, slot.propPath, scope).shown;
 }
 
-/** The first slot bound directly to the data path `path` (an input's `value`, usually). */
+/** The first slot bound directly to the data path `path` (an input property, usually). */
 export function slotForPath(view: View, path: string): ViewSlot | null {
   let fallback: ViewSlot | null = null;
   for (const slot of view.slots.values()) {
     if (slot.path !== path) continue;
-    if (slot.propPath === "value") return slot;
+    if (slot.input) return slot;
     fallback ??= slot;
   }
   return fallback;
 }
 
-/** Data paths that an input writes to: the paths a `value` property is bound to. */
+/** Data paths that an input writes to: the paths its input properties (`value`, or `start` and `end`) are bound to. */
 export function inputPaths(view: View): Set<string> {
   const paths = new Set<string>();
   for (const slot of view.slots.values()) {
-    if (slot.propPath === "value" && slot.path !== null) paths.add(slot.path);
+    if (slot.input && slot.path !== null) paths.add(slot.path);
   }
   return paths;
 }

@@ -346,6 +346,9 @@ const MIXED_VALID: Record<string, string> = {
   "a question around a basic component only": 'surface("s")\nroot = Question("Ship it?", CheckBox("Ship it?", $/ship))',
   "questions in a list template": 'surface("s")\n$/rows = [{name: "a", note: ""}]\nroot = List(_template($/rows, row))\nrow = Question($name, TextField("Note", $note), summary=formatString("About %{name}"))'.replace(/%{/g, "$" + "{"),
   "update: only a question": 'surface("s")\nq = Question("When, roughly?", p, details="Now with details")\n',
+  "a date range with every argument": 'surface("s")\n$/from = ""\n$/to = ""\nroot = DateRangeInput("Trip", $/from, $/to, "2026-12-11", "2027-06-30", 2, 14, weight=1, ?required($/to, "Pick the dates"))',
+  "a date range with named arguments only": 'surface("s")\nroot = DateRangeInput(end=$/to, start=$/from, maxDays=14)',
+  "a date range in a question": 'surface("s")\nroot = Question("When do you travel?", DateRangeInput(_, $/from, $/to, min=$/today), summary="Both days included")',
 };
 
 const MIXED_INVALID: Record<string, string> = {
@@ -365,6 +368,9 @@ const MIXED_INVALID: Record<string, string> = {
   "unknown property on a question": 'surface("s")\nroot = Question("Why?", TextField("Why?", $/why), label="x")',
   "too many arguments on a question": 'surface("s")\nroot = Question("Why?", TextField("Why?", $/why), "a", "b", 1, "one too many")',
   "a question in the basic catalog": `surface("s")\nroot = Question("Why?", TextField("Why?", $/why), catalogId="${String(catalogSchema.catalogId)}")`,
+  "a date range without its end": 'surface("s")\nroot = DateRangeInput("Trip", $/from)',
+  "unknown property on a date range": 'surface("s")\nroot = DateRangeInput("Trip", $/from, $/to, value=$/x)',
+  "too many arguments on a date range": 'surface("s")\nroot = DateRangeInput("Trip", $/from, $/to, "2026-12-11", "2027-06-30", 2, 14, 1, "one too many")',
 };
 
 describe("vendored Express compiler: two catalogs, same behaviour as @a2ui/agent", () => {
@@ -393,7 +399,7 @@ describe("vendored Express compiler: two catalogs, same behaviour as @a2ui/agent
     expect(ours.id).toBe("urn:a2ui-for-paseo:catalog:v1");
     expect(ours.protocolVersion).toBe(officialMixIn.protocolVersion);
     expect([...ours.components.keys()]).toEqual([...officialMixIn.components.keys()]);
-    expect([...ours.components.keys()]).toEqual(["OpenChoicePicker", "Question", "StylePreview"]);
+    expect([...ours.components.keys()]).toEqual(["OpenChoicePicker", "Question", "StylePreview", "DateRangeInput"]);
     // A catalog without functions: its `anyFunction` union admits nothing and lists nothing.
     expect([...ours.functions.keys()]).toEqual([...officialMixIn.functions.keys()]);
     expect(ours.functions.size).toBe(0);

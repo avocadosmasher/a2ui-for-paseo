@@ -45,6 +45,8 @@ const PART_KEYS: Readonly<Record<string, StoredKey>> = {
   cornerRadius: "stored.part.cornerRadius",
   padding: "stored.part.padding",
   opacity: "stored.part.opacity",
+  start: "stored.part.start",
+  end: "stored.part.end",
 };
 
 const DROPPED_KEYS: Readonly<Record<DroppedReason, StoredKey>> = {

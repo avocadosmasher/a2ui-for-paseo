@@ -8,7 +8,7 @@
  * in the app's language.
  */
 import type { ComponentDef } from "../../shared/a2ui/types";
-import { displayValue } from "../../shared/changes/display";
+import { displayValue, inputBindings } from "../../shared/changes/display";
 import { splitSlotKey } from "../../shared/changes/keys";
 import type { FunctionScope } from "../../shared/functions/types";
 import { upgradeLegacyLogEntry, upgradeLegacyNotices } from "../../shared/i18n/legacy";
@@ -124,21 +124,23 @@ export function withMaskedBases(scope: FunctionScope, bases: MaskedBases): Funct
 }
 
 /**
- * Both sides of the conflict on the input `def` drawn in `scope`, as its value reads: the
- * user's (the data as drawn) and the agent's proposal (`entry.base` at `path`). An edit typed
+ * Both sides of the conflict on the input `def` drawn in `scope`, as the input property bound to
+ * `path` reads (`value`, or a `DateRangeInput`'s `start` or `end`): the user's (the data as
+ * drawn) and the agent's proposal (`entry.base` at `path`). An edit typed
  * into an obscured field is hidden on both sides, whatever the field is now (the agent may
  * have made it a plain field in the same update).
  */
 export function inlineConflictTexts(def: ComponentDef, scope: FunctionScope, path: string, entry: DraftEntry): { mine: Shown; theirs: Shown } {
   if (entry.masked === true) return { mine: HIDDEN, theirs: HIDDEN };
-  const mine = displayValue(def, "value", scope).shown;
+  const prop = inputBindings(def, scope.scopePath).find((binding) => binding.path === path)?.prop ?? "value";
+  const mine = displayValue(def, prop, scope).shown;
   let model = scope.dataModel;
   try {
     model = setAt(scope.dataModel, path, (entry.base ?? null) as JsonValue);
   } catch {
     // Unwritable path: fall back to describing the current value.
   }
-  return { mine, theirs: displayValue(def, "value", { ...scope, dataModel: model }).shown };
+  return { mine, theirs: displayValue(def, prop, { ...scope, dataModel: model }).shown };
 }
 
 type ReviewRow = Pick<SurfaceRow, "pending" | "drafts" | "notices"> & Partial<Pick<SurfaceRow, "conflictInfo" | "dataModel">>;

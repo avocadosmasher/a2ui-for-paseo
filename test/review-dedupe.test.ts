@@ -19,7 +19,7 @@ import reviewPanelSource from "../client/renderer/ReviewPanel.tsx?raw";
 import surfaceViewSource from "../client/renderer/SurfaceView.tsx?raw";
 import { conflictPanelMode, createInlineConflictRegistry } from "../client/state/inline-conflicts";
 import { BASIC_COMPONENTS } from "../shared/a2ui/spec";
-import { PASEO_COMPONENTS } from "../shared/a2ui/catalogs";
+import { PASEO_COMPONENTS, inputProperties } from "../shared/a2ui/catalogs";
 import { slotPatterns } from "../shared/changes/slots";
 import { en, ko } from "./helpers/translate";
 
@@ -93,7 +93,9 @@ describe("what is drawn, and so what the frames register", () => {
   it("a frame registers the path while it shows the inline choices, before paint, and unregisters on unmount", () => {
     expect(reviewFrameSource).toContain("useLayoutEffect(");
     expect(reviewFrameSource).toContain("return inlineConflicts.register(choicesPath);");
-    expect(reviewFrameSource).toMatch(/const choicesPath = showConflict && reachable \? conflictPath : null;/);
+    // One box per conflicting path (a DateRangeInput writes two), each registering its own path.
+    expect(reviewFrameSource).toMatch(/const choicesPath = reachable \? conflictPath : null;/);
+    expect(reviewFrameSource).toContain("{conflicts.map((conflict) => (");
   });
 
   it("choices that cannot be pressed or are hidden from screen readers do not count as drawn", () => {
@@ -126,9 +128,12 @@ describe("what is drawn, and so what the frames register", () => {
 });
 
 describe("the in-place mark of a changed value", () => {
-  it("names the inputs of both catalogs: every component with a `value` property", () => {
+  it("names the inputs of both catalogs: every component with a `value` property, and DateRangeInput with `start` and `end`", () => {
     const withValue = [...BASIC_COMPONENTS, ...PASEO_COMPONENTS].filter((name) => (slotPatterns(name) ?? []).includes("value"));
-    expect([...INPUT_COMPONENTS].sort()).toEqual(withValue.sort());
+    const writing = [...BASIC_COMPONENTS, ...PASEO_COMPONENTS].filter((name) => inputProperties(name).every((property) => (slotPatterns(name) ?? []).includes(property)));
+    expect(withValue).not.toContain("DateRangeInput");
+    expect([...INPUT_COMPONENTS].sort()).toEqual(writing.sort());
+    expect([...INPUT_COMPONENTS].sort()).toEqual([...withValue, "DateRangeInput"].sort());
   });
 
   it("is only what a display-only component was", () => {

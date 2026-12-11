@@ -14,7 +14,7 @@
  * Every step is linear in the payload: each component and each function call is looked at
  * a bounded number of times. `MAX_VALIDATION_MS` is only a backstop.
  */
-import { PASEO_CATALOG_ID, catalogDefining, isSupportedCatalog } from "../../shared/a2ui/catalogs";
+import { PASEO_CATALOG_ID, catalogDefining, isDateRangeInput, isSupportedCatalog } from "../../shared/a2ui/catalogs";
 import { isFunctionCall } from "../../shared/a2ui/dynamic";
 import { BASIC_CATALOG_ID, CALL_KEY, COMPONENT_CATALOG_KEY, INDEX_FUNCTION, ROOT_COMPONENT_ID } from "../../shared/a2ui/spec";
 import type { SurfaceMessage } from "../../shared/a2ui/types";
@@ -30,6 +30,7 @@ import { NO_CATALOG_CONTEXT, explainMessage, pointerProblem, type CatalogContext
 import { gateMessage } from "./gate";
 import { Deadline, measureJson, ValidationTimeout } from "./guards";
 import { catalogSchema } from "./schemas";
+import { dateRangeIssues } from "./date-range-checks";
 import { componentDepthIssue, orphanIssues, renderedFindings } from "./surface-checks";
 
 export type { Issue };
@@ -173,7 +174,10 @@ function semanticIssues(message: Record<string, unknown>, path: string, context:
   // Components only: the data model is plain data and may hold any keys.
   const found = componentsOf(message);
   (found?.components ?? []).forEach((component, index) => {
-    forEachObject(component, `${path}/${found!.type}/components/${index}`, (object, objectPath) => {
+    const componentPath = `${path}/${found!.type}/components/${index}`;
+    // What the mix-in's schema cannot say about a DateRangeInput (its two bindings, its limits, its checks).
+    if (isJsonObject(component) && isDateRangeInput(component, context.defaultCatalog)) issues.push(...dateRangeIssues(component, componentPath));
+    forEachObject(component, componentPath, (object, objectPath) => {
       const componentCatalog = object[COMPONENT_CATALOG_KEY];
       // Only a component itself may name the mix-in catalog (`explain.ts` checked that its type is declared there).
       const supported = object === component ? isSupportedCatalog(componentCatalog) : componentCatalog === BASIC_CATALOG_ID;

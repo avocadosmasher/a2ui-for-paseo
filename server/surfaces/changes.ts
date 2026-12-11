@@ -86,7 +86,7 @@ interface Earlier {
 
 function inputSlot(view: View, path: string): ViewSlot | null {
   const slot = slotForPath(view, path);
-  return slot && slot.propPath === "value" ? slot : null;
+  return slot && slot.input ? slot : null;
 }
 
 /**

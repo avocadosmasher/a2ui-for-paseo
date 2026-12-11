@@ -13,7 +13,8 @@
  * the message. Callers must have checked the nesting depth first (`guards.ts`).
  */
 import type { ErrorObject } from "ajv";
-import { OPEN_CHOICE_PICKER, QUESTION, STYLE_PREVIEW } from "../../shared/a2ui/catalogs";
+import { DATE_RANGE_INPUT, OPEN_CHOICE_PICKER, QUESTION, STYLE_PREVIEW } from "../../shared/a2ui/catalogs";
+import { parseDay } from "../../shared/date-range";
 import { isIdentifier } from "../../shared/a2ui/identifier";
 import { BASIC_FUNCTIONS, CALL_KEY, CHECKS_KEY, COMPONENT_CATALOG_KEY, INDEX_FUNCTION, PATH_KEY } from "../../shared/a2ui/spec";
 import { isReservedDirectiveKey } from "../../shared/a2ui/dynamic";
@@ -282,12 +283,16 @@ const BINDING_HINT = 'a {"@path": "/pointer"} binding';
 
 /**
  * Limits a catalog states next to a Dynamic common type (`pattern`, `minimum`, `maximum`: the
- * style values of the mix-in's StylePreview). They constrain a literal only: a JSON Schema
- * `pattern` applies to strings and a range to numbers, so a binding or a call passes, and the
- * renderer falls back or clamps what it resolves to. `shallow` leaves these keywords out with
- * the leaf type, so they are checked here, with a message that says what to write.
+ * style values of the mix-in's StylePreview; `format: "date"`: the min and max of its
+ * DateRangeInput). They constrain a literal only: a JSON Schema `pattern` and `format` apply to
+ * strings and a range to numbers, so a binding or a call passes, and the renderer falls back
+ * or clamps what it resolves to. `shallow` leaves these keywords out with the leaf type, so
+ * they are checked here, with a message that says what to write.
  */
 function checkLiteralLimits(schema: Schema, value: unknown, path: string, issues: Issue[]): void {
+  if (typeof value === "string" && schema.format === "date" && parseDay(value) === null) {
+    issues.push({ path, message: `${quote(value)} is not a date: use "YYYY-MM-DD" (e.g. "2026-12-17"), or ${BINDING_HINT}` });
+  }
   if (typeof value === "string" && typeof schema.pattern === "string" && !new RegExp(schema.pattern, "u").test(value)) {
     const names = /^\^\(([\w|]+)\)\$$/.exec(schema.pattern)?.[1]?.split("|");
     if (schema.pattern === HEX_COLOR_PATTERN) issues.push({ path, message: `${quote(value)} is not a colour: use "#RGB" or "#RRGGBB" (e.g. "#3366cc"), or ${BINDING_HINT}` });
@@ -630,6 +635,25 @@ function stylePreviewHint(type: string, key: string, definition: Schema): string
   return `${unknown}: ${STYLE_PREVIEW} takes no CSS and no style object, only: ${styles.join(", ")}`;
 }
 
+/** Names agents reach for on a DateRangeInput, and what it takes instead. */
+const DATE_RANGE_HINTS: Readonly<Record<string, string>> = {
+  value: `a ${DATE_RANGE_INPUT} has no value; bind "start" and "end" to two paths`,
+  from: 'did you mean "start"?',
+  to: 'did you mean "end"?',
+  startDate: 'did you mean "start"?',
+  endDate: 'did you mean "end"?',
+  minDate: 'did you mean "min"?',
+  maxDate: 'did you mean "max"?',
+  enableTime: `a ${DATE_RANGE_INPUT} picks whole days; use two DateTimeInputs for times`,
+  enableDate: `a ${DATE_RANGE_INPUT} always picks dates; remove "enableDate"`,
+};
+
+/** An unknown property on a DateRangeInput that has a known meaning: what to write. `null` otherwise. */
+function dateRangeHint(type: string, key: string): string | null {
+  if (type !== DATE_RANGE_INPUT || !Object.prototype.hasOwnProperty.call(DATE_RANGE_HINTS, key)) return null;
+  return `unknown property ${quote(key)}: ${DATE_RANGE_HINTS[key]!}`;
+}
+
 /** A component whose type is declared in `home` but resolves to `target`: what to change. */
 function wrongCatalogIssue(component: Record<string, unknown>, type: string, target: CatalogEntry, home: CatalogEntry, context: CatalogContext, path: string): Issue {
   const tagged = typeof component[COMPONENT_CATALOG_KEY] === "string";
@@ -692,7 +716,7 @@ export function explainComponent(component: unknown, path: string, context: Cata
     const unknownKey = issue.path === path ? /^unknown property "(@?checks)"$/.exec(issue.message)?.[1] : undefined;
     const checks = unknownKey ? checksHint(type, unknownKey, checkable) : null;
     const anyUnknown = issue.path === path ? /^unknown property "(.+)"$/.exec(issue.message)?.[1] : undefined;
-    const style = anyUnknown !== undefined && !checks && !anyUnknown.startsWith("@") ? stylePreviewHint(type, anyUnknown, definition) : null;
+    const style = anyUnknown !== undefined && !checks && !anyUnknown.startsWith("@") ? (stylePreviewHint(type, anyUnknown, definition) ?? dateRangeHint(type, anyUnknown)) : null;
     if (misplaced) issues.push({ path, message: OTHER_LABEL_HINT });
     else if (badTag) issues.push({ path: issue.path, message: `must be the string ${quote(PASEO_CATALOG.id)}, got ${describe(tag)}` });
     else if (checks) issues.push({ path, message: checks });

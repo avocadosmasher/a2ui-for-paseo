@@ -7,7 +7,7 @@
  * the texts leave out belong in the rejections (`validation/explain.ts`), which cost nothing
  * until something fails.
  */
-import { OPEN_CHOICE_PICKER, PASEO_CATALOG_ID, QUESTION, STYLE_PREVIEW } from "../../shared/a2ui/catalogs";
+import { DATE_RANGE_INPUT, OPEN_CHOICE_PICKER, PASEO_CATALOG_ID, QUESTION, STYLE_PREVIEW } from "../../shared/a2ui/catalogs";
 import { BASIC_CATALOG_ID, INDEX_FUNCTION } from "../../shared/a2ui/spec";
 import { FUNCTIONS } from "../../shared/functions/registry";
 import { RENDERED_COMPONENTS } from "../../shared/protocol/capabilities";
@@ -124,7 +124,7 @@ export const OPEN_CHOICE_RULE: Record<PromptFormat, string> = {
  * first calls, 8 of 10 for one model) or as `@catalogId` on `createSurface`, and one model
  * tagged OpenChoicePicker but not Question.
  */
-export const MIX_IN_CATALOG_RULE = `- Tag every ${OPEN_CHOICE_PICKER}, ${QUESTION} and ${STYLE_PREVIEW}, in updates too: {"id":"q","component":"${QUESTION}","@catalogId":"${PASEO_CATALOG_ID}",...}; createSurface keeps the basic catalogId.`;
+export const MIX_IN_CATALOG_RULE = `- Tag every ${OPEN_CHOICE_PICKER}, ${QUESTION}, ${STYLE_PREVIEW} and ${DATE_RANGE_INPUT}, in updates too: {"id":"q","component":"${QUESTION}","@catalogId":"${PASEO_CATALOG_ID}",...}; createSurface keeps the basic catalogId.`;
 
 /**
  * The second component of the plugin's catalog, taught as a rule with its properties: when to
@@ -158,6 +158,20 @@ export const STYLE_PREVIEW_RULE: Record<PromptFormat, string> = {
   express: `- To show a size, colour or opacity as the user picks it, wrap a sample in ${STYLE_PREVIEW}(child, label?, fontSize?, fontWeight?, color?, backgroundColor?, borderColor?, borderWidth?, cornerRadius?, padding?, opacity?) with colours "#RRGGBB", bound to the input's path (ChoicePicker: $/path/0): pv = ${STYLE_PREVIEW}(sample, "Heading", fontSize=$/size) follows a Slider on $/size.`,
 };
 
+/**
+ * The fourth component of the plugin's catalog, taught as a rule with its properties: when to
+ * use it (a period, instead of two DateTimeInputs that let the end come before the start), that
+ * start and end are two bound paths holding `YYYY-MM-DD`, and one fragment with a length limit.
+ * The date form of min/max, the separate paths and a check that names a path are left to the
+ * rejections (`validation/explain.ts`, `validation/date-range-checks.ts`). Express lists the
+ * positional order the official compiler uses (a test compares it). The catalog id is said in
+ * `MIX_IN_CATALOG_RULE` (JSON only).
+ */
+export const DATE_RANGE_RULE: Record<PromptFormat, string> = {
+  json: `- For a period (trip, leave) use one ${DATE_RANGE_INPUT} (label, start*, end*, min, max, minDays, maxDays, @checks), not two DateTimeInputs; start and end bind two paths holding "YYYY-MM-DD": {"id":"trip","component":"${DATE_RANGE_INPUT}","@catalogId":"${PASEO_CATALOG_ID}","start":{"@path":"/from"},"end":{"@path":"/to"},"maxDays":14}`,
+  express: `- For a period (trip, leave) use one ${DATE_RANGE_INPUT}(label?, start, end, min?, max?, minDays?, maxDays?), not two DateTimeInputs; start and end bind two paths holding "YYYY-MM-DD": trip = ${DATE_RANGE_INPUT}("Trip", $/from, $/to, maxDays=14)`,
+};
+
 /** Form-writing rules, the same in both formats but for one: they decide how readable the answer is. */
 function formRules(format: PromptFormat): string {
   return [
@@ -169,6 +183,7 @@ function formRules(format: PromptFormat): string {
     OPEN_CHOICE_RULE[format],
     QUESTION_RULE[format],
     STYLE_PREVIEW_RULE[format],
+    DATE_RANGE_RULE[format],
     '- An unchecked CheckBox is read as "excluded"; use a ChoicePicker when "undecided" must be possible.',
     // Without a variant a TextField is "shortText": a one-line value, with Return ending the edit.
     '- TextField variant: "longText" for notes and comments, "shortText" for one-line values.',

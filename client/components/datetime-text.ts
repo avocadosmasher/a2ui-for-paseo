@@ -15,7 +15,7 @@
  */
 import { weekday } from "../../shared/functions/datetime";
 import type { MessageKey, Translate } from "../message";
-import type { Ymd } from "./datetime-value";
+import { hmText, ymdText, type Bound, type Ymd } from "./datetime-value";
 
 const MONTHS: readonly MessageKey[] = [
   "date.month.1",
@@ -88,9 +88,27 @@ export function mediumDateText(t: Translate, { year, month, day }: Ymd): string 
   return t("date.medium", { month: t(at(MONTHS_SHORT, month - 1)), day, year });
 }
 
+/** `Dec 17` / `12월 17일`: a day without its year, inside a period of one year. */
+export function monthDayText(t: Translate, { month, day }: Ymd): string {
+  return t("date.monthDay", { month: t(at(MONTHS_SHORT, month - 1)), day });
+}
+
 /** `Friday, May 1, 2026`: a day of the month grid, for screen readers. */
 export function fullDateText(t: Translate, { year, month, day }: Ymd): string {
   return t("date.full", { weekday: t(at(WEEKDAYS, weekday(year, month, day))), month: monthName(t, month), day, year });
+}
+
+/** A limit as the out-of-range line writes it: `2026-05-01`, `14:30` or both. */
+export function boundText(bound: Bound): string {
+  return [bound.date ? ymdText(bound.date) : "", bound.time ? hmText(bound.time) : ""].filter(Boolean).join(" ");
+}
+
+/** The line under a date picker whose value is outside `min`/`max`: the same in `DateTimeInput` and `DateRangeInput`. */
+export function outOfRangeText(t: Translate, min: Bound | null, max: Bound | null): string {
+  if (min && max) return t("picker.outOfRangeBetween", { min: boundText(min), max: boundText(max) });
+  if (min) return t("picker.outOfRangeFrom", { min: boundText(min) });
+  if (max) return t("picker.outOfRangeUntil", { max: boundText(max) });
+  return t("picker.outOfRange");
 }
 
 const two = (value: number): string => String(value).padStart(2, "0");

@@ -7,14 +7,15 @@
  * 1. children are drawn through `Node` / `renderChildList` with the scope they were given
  *    (list template items get their item scope), so a drawn component has the same key
  *    (`<id>@<scopePath>`) the server uses;
- * 2. an input writes the user's value to the path its `value` property is bound to;
+ * 2. an input writes the user's value to the paths its input properties are bound to
+ *    (`value`; `start` and `end` of a DateRangeInput: `inputBindings`);
  * 3. a component with an `action.event` does not fire it while `locked` is true (`Node`
  *    sets `locked` for such a component while changes are waiting for review).
  */
 import { Component as ReactComponent, useContext, type ReactNode } from "react";
 import { View } from "react-native";
 import { ACCESSIBILITY_KEY } from "../../shared/a2ui/spec";
-import { boundDataPath } from "../../shared/changes/display";
+import { inputBindings } from "../../shared/changes/display";
 import { nodeKey } from "../../shared/changes/keys";
 import { evaluateBoolean, evaluateString } from "../../shared/eval/evaluate";
 import { displayErrors } from "../../shared/eval/probe";
@@ -91,9 +92,14 @@ export function Node({ id, scope, depth, inFlexContainer }: NodeProps) {
   );
 
   const { review } = context;
-  const valuePath = boundDataPath(def.value, scope.scopePath);
+  // Where the component writes the user's edits: each path is a draft and a conflict of its own.
+  const bindings = inputBindings(def, scope.scopePath);
+  const valuePath = bindings[0]?.path ?? null;
   const changes = review.required && !insideButton ? review.changesByNode.get(nodeKey(id, scope.scopePath)) : undefined;
-  const conflict = valuePath !== null ? review.conflicts[valuePath] : undefined;
+  const conflicts = bindings.flatMap(({ prop, path }) => {
+    const entry = review.conflicts[path];
+    return entry ? [{ prop, path, entry }] : [];
+  });
   // Answers are not sent while something waits for review (the server refuses them too).
   const paused = review.required && !context.locked && isJsonObject(def.action) && isJsonObject(def.action.event);
   if (paused) content = <RenderContext.Provider value={{ ...context, locked: true }}>{content}</RenderContext.Provider>;
@@ -106,8 +112,8 @@ export function Node({ id, scope, depth, inFlexContainer }: NodeProps) {
         def={def}
         scope={scope}
         changes={changes}
-        conflictPath={valuePath}
-        conflict={conflict}
+        conflicts={conflicts}
+        severalInputs={bindings.length > 1}
         blockedHint={paused ? context.t(blockedHintOf(review)) : null}
       >
         {content}

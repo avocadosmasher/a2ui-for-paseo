@@ -51,18 +51,19 @@ agent ──a2ui_render({messages} | {express})──▶ server/tool/render-tool
 
 | Folder | Contents | Owner (Phase B lane) |
 | --- | --- | --- |
-| `shared/a2ui/` | **Everything spec-version-specific**: `spec.ts` (version, `@path`/`@call`/`@checks` keys, message names, catalog id, component and function lists), `types.ts`, `dynamic.ts`, vendored schemas in `schemas/` (Apache-2.0, see `NOTICE.md`); `catalogs.ts` (the supported catalog ids and how a component resolves its catalog) and `schemas/paseo_catalog.json`, the plugin's own mix-in catalog (see "Catalogs and the plugin's own components") | shared; touch only for a spec upgrade |
+| `shared/a2ui/` | **Everything spec-version-specific**: `spec.ts` (version, `@path`/`@call`/`@checks` keys, message names, catalog id, component and function lists), `types.ts`, `dynamic.ts`, vendored schemas in `schemas/` (Apache-2.0, see `NOTICE.md`); `catalogs.ts` (the supported catalog ids, how a component resolves its catalog, the inputs of both catalogs and the properties each writes, `inputProperties`) and `schemas/paseo_catalog.json`, the plugin's own mix-in catalog (see "Catalogs and the plugin's own components") | shared; touch only for a spec upgrade |
 | `shared/model/` | JSON helpers and JSON Pointer reads/writes (conformance-tested) | shared core |
 | `shared/eval/` | Binding resolution, coercion, `@checks` evaluation; `probe.ts` (which expressions of a component fail), `reads.ts` (which data paths an expression reads) | shared core |
 | `shared/functions/` | One module per catalog function group + `registry.ts`; `expression.ts` is the `formatString` parser; `regex-dialect.ts` parses and vets `regex` patterns and `regex-engine.ts` matches them (never the JavaScript `RegExp`) | **B-1** (add remaining functions) |
 | `shared/surface/` | Surface state, reducer for the four messages, tree helpers, render walk and render plan (`walk.ts`), the limits shared by server and client (`limits.ts`) | shared core |
+| `shared/date-range.ts` | Whole days and periods of whole days (`parseDay`, `spanDays`: both ends count) for `DateRangeInput`, the same on the server (validation, answer summary) and on the client (the picker) | shared core |
 | `shared/text/` | Markdown helpers: `toMarkdownSubset` (what `Text` hands to the Markdown renderer), `stripMarkdown`; `question.ts` (a `Question`'s title as a name, and when an input's label only repeats it) | shared core |
 | `shared/action/` | Spec `action` message builder, readable answer summary | shared core |
 | `shared/protocol/` | Timeline row schema, RPC contracts, rendered-component list | shared core |
 | `shared/changes/` | Pure change tracking: display slots, views, "acknowledged → latest" diff, drafts against agent data, list-item matching, row budget and the size of the form itself; `labels.ts` names values for the change log and for the client (see its `README.md`) | **B-2** |
 | `shared/i18n/` | Wording without a language, for what a row stores (see "Languages"): `text.ts` (tokens, labels, notice codes), `stored-en.ts` (their English wording, the one source of it), `render.ts` (words them with a given translator), `legacy.ts` (rows written before the codes) | shared core |
 | `client/locales/`, `client/messages.ts`, `client/message.ts` | The translations (`en.json`, `ko.json`), the one module that registers them with Paseo (`defineTranslations`, `useT`), and the `Message` type (key + values) that pure modules return in place of a sentence | shared core |
-| `client/components/` | One file per catalog component + `registry.ts` (a renderer table per catalog; `catalog-dispatch.ts` decides which catalog a component is looked up in); unknown types render `Placeholder.tsx`; `text-field-logic.ts` holds every decision of `TextField` and its large editor as pure functions, `open-choice-logic.ts` those of `OpenChoicePicker`, `question-logic.ts` those of `Question` (what is folded, when an input's label is drawn); `check-text.ts` (what a failing check says), `datetime-text.ts` (dates and times of the plugin's own UI) | **B-1** |
+| `client/components/` | One file per catalog component + `registry.ts` (a renderer table per catalog; `catalog-dispatch.ts` decides which catalog a component is looked up in); unknown types render `Placeholder.tsx`; `text-field-logic.ts` holds every decision of `TextField` and its large editor as pure functions, `open-choice-logic.ts` those of `OpenChoicePicker`, `question-logic.ts` those of `Question` (what is folded, when an input's label is drawn), `date-range-logic.ts` those of `DateRangeInput` (the two-tap selection, disabled days, its texts); `calendar.tsx` (the field, buttons, month header and day grid both date pickers draw); `check-text.ts` (what a failing check says), `datetime-text.ts` (dates and times of the plugin's own UI) | **B-1** |
 | `client/renderer/` | Row renderers, surface view, `Node` (dispatch, accessibility, error boundary), child lists; `frame-policy.ts` (which components are always framed); `ReviewFrame` (changes and conflicts around any component; `change-mark.ts` decides how a changed value is marked), `ReviewPanel` (acknowledge control, every unresolved conflict, with its choices when its field does not show them, change history) with `NoticeQuote` (the whole text of a removed edit, to copy; its decisions are in `notice-quote.ts`); `FieldEditor` (the large text editor, one per form) | shared core / **B-2** |
 | `client/state/` | `useSurfaceSession` (submit/unlock/acknowledge/resolve calls); `outbox.ts` (unsaved edits per surface, outside React: debounced save, ordered requests, retry, flush); `save-policy.ts` (what a rejection means for the edits); `rpc-message.ts` (the message for a refused request, from its code); `seen.ts` (reporting a form as drawn); `review.ts` reads what needs review from the row; `inline-conflicts.ts` + `useDrawnConflicts.ts` (which conflicts show their choices next to their field, per form); `useFieldEditor.ts` + `editor-memory.ts` (which field the large editor is open on); `other-text-memory.ts` (the text of a deselected free-text row of an `OpenChoicePicker`, kept on the device only); `capacity.ts` (the "almost full" notice) | **B-2** |
 | `client/transform.ts` | Hides the raw tool-call row of the render tool | shared core |
@@ -109,7 +110,7 @@ The tool always accepts two alternative fields; giving both or neither is a tool
   - Validation issues on the compiled JSON are rewritten to name the Express variable
     (`/express component "memo" (TextField)/value`); a program that recreates an existing surface gets
     a hint on how to write an update (`surface("<id>")` without `root`).
-  - A program that calls a mix-in component, `OpenChoicePicker(...)` or `Question(...)` (found by
+  - A program that calls a mix-in component, `OpenChoicePicker(...)`, `Question(...)`, `StylePreview(...)` or `DateRangeInput(...)` (found by
     `express-scan.ts`, so not inside a string or a comment), is compiled with both catalogs; every other program goes through the one-catalog
     compiler and compiles to exactly what it did before the second catalog existed
     (`test/open-choice-express.test.ts`). With several catalogs the official compiler binds a
@@ -187,7 +188,7 @@ without edits. Express signatures follow the official positional order (a test c
 `@a2ui/agent`'s prompt generator); `weight` and `checks` are left out and checks are taught as
 trailing `?fn(...)` arguments. Both texts carry the same form-writing rules and one equivalent
 example (a test checks that they are valid and produce the same answer summary). Tests cap the
-sizes: JSON 5891 characters, Express 5336 (5445 and 4962 before `StylePreview`); the hint is 491 characters
+sizes: JSON 6243 characters, Express 5572 (5891 and 5336 before `DateRangeInput`, 5445 and 4962 before `StylePreview`); the hint is 491 characters
 (JSON) and 493 (Express), 626 and 628 for a sub-agent.
 
 Decisions recorded here:
@@ -240,6 +241,13 @@ Decisions recorded here:
   characters in JSON, 373 in Express). The catalog line names it with the other two (189 -> 197
   characters), so the descriptions grew from 5445 and 4962 to 5891 (+446) and 5336 (+374). See
   "StylePreview". Not measured with models yet.
+- **`DateRangeInput` is taught as one rule with its properties** (`DATE_RANGE_RULE`; 335
+  characters in JSON, 128 of them the fragment with the catalog id, and 235 in Express). It says
+  when to use it (a period, instead of two DateTimeInputs), that start and end bind two paths
+  holding `YYYY-MM-DD`, and shows one fragment with `maxDays`. The catalog line names it too
+  (197 -> 213 characters), so the descriptions grew from 5891 and 5336 to 6243 (+352) and 5572
+  (+236). The date form of `min`/`max`, two separate paths and a check that names a path are
+  left to the rejections. See "DateRangeInput". Not measured with models yet.
 - **ChoicePicker option values are short ids, labels are display text.** The answer summary shows
   labels, the action JSON and the data model hold ids. Ids stay stable when wording or language
   changes, are what the agent writes back in later `updateDataModel` calls, and never collide when
@@ -374,7 +382,8 @@ therefore does bounded work at every step, in this order:
    `const` name, so the verdict equals the official schema's, in time proportional to the message.
 4. **Semantic checks**: catalog ids, functions this renderer implements, each function's static
    argument check (`checkArgs`: regex patterns, `openUrl` URLs), `formatString` templates, the
-   user-gesture rule for `openUrl`. Only components are searched; the data model is plain data.
+   user-gesture rule for `openUrl`, what the mix-in's schema cannot say about a `DateRangeInput`
+   (`date-range-checks.ts`). Only components are searched; the data model is plain data.
 5. **State checks** on what the batch would leave behind: `root`, dangling references, cycles,
    component depth, components sent in this call that nothing drawn refers to, data model depth,
    row size, and then, with the form expanded over its data (`surface-checks.ts`): number of drawn
@@ -440,7 +449,7 @@ reference implementation (`web_core`) third. Where this renderer differs, it is 
 
 | Topic | This renderer | Why |
 | --- | --- | --- |
-| Catalogs | Two fixed catalogs: the basic catalog and the plugin's own mix-in catalog with three components (see "Catalogs and the plugin's own components"). A `catalogId` / `@catalogId` that names any other one is `Catalog not found`; no inline catalogs. | A plugin cannot receive component code from an agent. `createSurface.catalogId` is optional as in the spec; a surface without it has no default catalog, so its components need `@catalogId` and its calls `catalogId` (official cases: no fallback even with a single catalog). |
+| Catalogs | Two fixed catalogs: the basic catalog and the plugin's own mix-in catalog with four components (see "Catalogs and the plugin's own components"). A `catalogId` / `@catalogId` that names any other one is `Catalog not found`; no inline catalogs. | A plugin cannot receive component code from an agent. `createSurface.catalogId` is optional as in the spec; a surface without it has no default catalog, so its components need `@catalogId` and its calls `catalogId` (official cases: no fallback even with a single catalog). |
 | Validation unit | Each tool call is validated as a whole against the surfaces it leaves behind (always "strict"; no permissive buffering, no per-call `validationConfig`). | The tool call is the unit that is drawn and the only point where the agent can be told what is wrong. `createSurface` without components is accepted (spec: components may follow) with a note in the tool result; a surface that has components needs `root`, and no dangling references. |
 | Unreachable components | Only components sent in the current call must be reachable from `root`. | The reference in strict mode also rejects a component that an update disconnects; A2UI has no message to delete a component, so a form could never drop a field. |
 | Function-call messages | `callRendererFunction` and `agentFunctionResponse` are rejected by name; a call to a function the renderer lacks is an error, not a `callAgentFunction`. | The tool returns at once and the answer travels as a prompt; there is no channel for a response message. |
@@ -467,8 +476,8 @@ The same decisions for functions are pinned by `test/review/functions-vs-referen
 
 The renderer supports two catalogs (`SUPPORTED_CATALOG_IDS` in `shared/protocol/capabilities.ts`):
 the A2UI v1.0 basic catalog and a small mix-in catalog of its own,
-`urn:a2ui-for-paseo:catalog:v1` (`shared/a2ui/schemas/paseo_catalog.json`), with three components,
-`OpenChoicePicker`, `Question` and `StylePreview` (see "Question" and "StylePreview" below). There is no capability handshake with
+`urn:a2ui-for-paseo:catalog:v1` (`shared/a2ui/schemas/paseo_catalog.json`), with four components,
+`OpenChoicePicker`, `Question`, `StylePreview` and `DateRangeInput` (see "Question", "StylePreview" and "DateRangeInput" below). There is no capability handshake with
 the agent; the tool description is how it learns the second catalog.
 
 **Why a component of its own.** A choice with an "Other (type your own)" answer needs, in the
@@ -786,7 +795,7 @@ any catalog property written that way: `"red" is not a colour: use "#RGB" or "#R
 one of "regular", "medium", "bold", or a {"@path": "/pointer"} binding`. The tree helpers know
 the child (`PASEO_CHILD_REFERENCE_PROPERTIES`), so dangling ids, cycles, reachability, depth,
 the expansion count and the render walk treat it like Card's and Question's; the missing-tag
-messages are the mix-in's (they now name three components).
+messages are the mix-in's (they name every component of the mix-in).
 
 **Drawing** (`StylePreview.tsx`, decisions in `style-preview-logic.ts`). Three boxes, outside in:
 
@@ -860,6 +869,115 @@ Limits: how the sample looks (the dashed frame on Android, a 48-point Korean lin
 Row on a narrow phone, the sample following a drag) is verified by hand on a device, like the
 rest of the UI; Markdown and input labels do not follow the text values (above).
 
+### DateRangeInput
+
+**Why.** A period (a trip, a leave) asked with two `DateTimeInput`s lets the last day come
+before the first, shows two calendars that know nothing of each other, and gives the agent two
+answers to put together. `DateRangeInput` picks both days on one calendar, the pattern NN/g
+recommends for a period: the first tap sets the first day, the second tap the last, the days
+between are a band, the days that would make an impossible period are disabled once the first
+day is set, and the months shown do not move after the first tap.
+
+**Properties** (in this order, which is also the Express positional order): `label`
+(`DynamicString`), `start` and `end` (`DynamicString`, required, each bound with `@path`: the
+first and the last day, `YYYY-MM-DD`, `""` until set), `min` and `max` (`DynamicString` with
+`format: "date"`: the earliest and latest day that may be picked, inclusive, as DateTimeInput's
+date limits), `minDays` and `maxDays` (`integer`, `minimum` 1: the fewest and most days the
+period may span, both ends counted), `@checks` (`Checkable` mixed in through `allOf`, as the
+basic DateTimeInput has it) and `weight`.
+
+```json
+{"id":"trip","component":"DateRangeInput","@catalogId":"urn:a2ui-for-paseo:catalog:v1","label":"Trip dates","start":{"@path":"/from"},"end":{"@path":"/to"},"min":"2026-12-11","maxDays":14}
+```
+
+In Express: `trip = DateRangeInput("Trip dates", $/from, $/to, "2026-12-11", maxDays=14)`.
+
+Decisions recorded here:
+
+- *Two paths, not one object.* Each day is a plain string the agent reads and writes back, and
+  each path is one draft, one change-tracking slot and one conflict: the agent moving the last
+  day while the user changed only the first is no conflict, and a conflict on one day leaves
+  the other day's edit alone (`test/date-range.test.ts`). An object at one path would turn
+  every change of either day into a conflict of both.
+- *Dates only.* No time in this version. `enableTime` fits later without breaking anything
+  written now: an optional boolean, the values then `YYYY-MM-DDTHH:mm:ss` as DateTimeInput
+  writes them, the time part drawn with the time picker style of the setting under the grid,
+  and `min`/`max` taking date-times; `minDays`/`maxDays` would keep counting calendar days.
+- *`minDays`/`maxDays` are literal integers*, like Slider's `min`/`max` in the basic catalog: a
+  limit the agent sets, not data. They are therefore not display slots: changing one is not
+  marked as a change of the form (`min`/`max`, being `DynamicString`, are).
+- *`min`/`max` keep the date part of a bound value* (one with a time counts as its day), as
+  DateTimeInput does; a literal must be a date (the catalog's `format`).
+
+**Conformance.** One flat entry under `components` with `Checkable` in `allOf` (as the basic
+inputs), `component: {const}` required, listed in `anyComponent`, every `$ref` to an allowed
+common type; `format` next to a `$ref` applies to a literal string only, as `pattern` does for
+StylePreview. The catalog still validates against the official `catalog_definition.json`, and
+the official Express compiler and prompt generator read it (`test/date-range.test.ts`,
+`test/express-vendor.test.ts`: the vendored compiler compiles its programs exactly as the
+package does).
+
+**Inputs with more than one path.** Until now an input wrote to the path its `value` is bound
+to, and several places said so by name. That is now one rule, `inputProperties` in
+`shared/a2ui/catalogs.ts` (`value`, or `start` and `end`), read wherever the code means "the
+paths the user edits": `inputBindings` (`shared/changes/display.ts`), the `input` flag of a
+view slot and `inputPaths` (`shared/changes/view.ts`; without it the server would drop the
+user's edits as edits without an input), `inputSlot` in `server/surfaces/changes.ts` (labels and
+both sides of a conflict), the media check (`surface-checks.ts`), the answer summary's
+password rule, the name an input takes from a `Question`, `Node` and `ReviewFrame` (one
+conflict box per path, each registering its path in `inlineConflicts`, named by its part when
+the component writes two: "Start: …"), and `inlineConflictTexts`.
+
+**Validation** (`explain.ts`, `date-range-checks.ts`): a literal `min`/`max` that is not a day:
+`"tomorrow" is not a date: use "YYYY-MM-DD" (e.g. "2026-12-17"), or a {"@path": "/pointer"}
+binding`; `start`/`end` that are not bindings, or overlap (`"/trip" and "/trip/end"`); `max`
+before `min`; `minDays` above `maxDays`, or more days than lie between a literal `min` and
+`max`; `value`, `from`/`to`, `startDate`/`endDate`, `enableTime` named with what is meant. A
+check whose condition reads no data path is refused: the component has no `value`, so the
+official Express compiler compiles `?required("Pick dates")` to `required` of the literal
+message, which never fails; the rejection gives the Express fix `?required($/to, "…")`.
+
+**Drawing** (`DateRangeInput.tsx`, decisions in `date-range-logic.ts`). The field is
+DateTimeInput's (`PickerField` in `calendar.tsx`): `Dec 17 – Dec 20, 2026 (4 days)` (Korean
+`2026년 12월 17일 – 12월 20일 (4일)`; across years both years; one day one date; `From …` /
+`Until …` for half a period; values that are not days as written), else "Select dates". A
+press opens the picker in the host's `Modal`, a sheet on phones, as DateTimeInput's. The
+picker: a line saying which tap comes next ("Tap the first day." / "From Dec 17, 2026: tap the
+last day.") or the period, the length limits in a few words ("2 to 14 days"), then the month
+header and day grid DateTimeInput draws (`MonthHeader`, `MonthGrid`: same buttons, sizes,
+today outline, theme). A day is drawn from a `DayLook` (`role`, `enabled`, spoken label): the
+ends filled with the accent, the days between on a band of the accent at 18 % that runs from
+the middle of the first day to the middle of the last (`Band`). After the first tap a tap
+before it starts again from there, the first day again makes a one-day period (when `minDays`
+allows), and only days giving minDays..maxDays days are enabled; before it, a day too late to
+leave `minDays` before `max` is disabled. "Clear" empties both days and closes, as
+DateTimeInput's; "Done" is disabled until both days are set and the period keeps every limit;
+an agent's period that breaks one says so under the grid (DateTimeInput's out-of-range line,
+or "The period can be at most 14 days."). The month moves only by the header's buttons.
+
+**Writes.** "Done" writes each day to its own path with `setValue`, and only a day that
+changed: two edits in the outbox, which go to the daemon in one `save_draft`, and two draft
+entries, each with its own `base`. The field is shown but inert unless both are bindings.
+
+**Accessibility.** The field is a button named by its label (or the Question's title) and the
+period with whole dates and weekdays: "Trip dates: Thursday, December 17, 2026 to Sunday,
+December 20, 2026, 4 days". Each day says its date and its place ("…, first day", "…, last
+day", "…, in the period", "…, first and last day"), selected for the ends and disabled as an
+accessibility state; the prompt line is a polite live region.
+
+**What the agent receives.** The action and the data model hold the two strings. The readable
+list has one line: `- Trip dates: 2026-12-17 – 2026-12-20 (4 days)`; a missing day is
+`(empty)`, both missing `- Trip dates: (empty)`, and text that is not a day is quoted as it
+is, without a length.
+
+**Change tracking.** `label`, `start`, `end`, `min` and `max` are display slots read from the
+catalog; `start` and `end` are named by their part ("Trip dates (start)", Korean "시작일").
+The in-place mark is "old → new", as on any input.
+
+Limits: the band, the sheet on a narrow phone, the Korean prompt line and the screen-reader
+order of a day are verified by hand on a device, like the rest of the UI; whether the host knows
+the `CalendarRange` icon is not known in tests (the field falls back to `Calendar`).
+
 ## Agent updates on a form in use
 
 The agent may update a surface the user is reading, editing or has already answered. All
@@ -890,8 +1008,8 @@ text removes it, and `surface.acknowledge` empties `pending` and `notices`.
 
 *The mark in place* (`client/renderer/change-mark.ts`, presentation only). `ReviewFrame` draws
 each changed slot above its component. On an input (a component with a `value` property:
-TextField, CheckBox, ChoicePicker, Slider, DateTimeInput, OpenChoicePicker; a test derives the
-list from the catalogs) it reads "old → new" (`320,000 → 345,000`; "Changed. Was: old" when
+TextField, CheckBox, ChoicePicker, Slider, DateTimeInput, OpenChoicePicker; or with `start` and
+`end`: DateRangeInput; `INPUT_COMPONENTS`, a test derives the list from the catalogs) it reads "old → new" (`320,000 → 345,000`; "Changed. Was: old" when
 either side is longer than 80 characters). On a display-only component (a `Text`, a formatted
 price, a Question's title, a tab title) the component already shows the new value, so the mark
 says only what it was: "was $2,950.00" (`change.wasValue`; Korean "이전: $2,950.00"), muted and
@@ -1145,8 +1263,9 @@ nothing.
 
 **Component contract.** Review is drawn by `Node` for every component type; component
 files contain no code for it. It holds as long as a renderer (1) draws children through
-`Node` / `renderChildList` with the scope it was given, (2) writes user input to the path
-its `value` property is bound to, and (3) does not fire an `action.event` while `locked`
+`Node` / `renderChildList` with the scope it was given, (2) writes user input to the paths
+its input properties are bound to (`value`; `start` and `end` of a DateRangeInput:
+`inputProperties`, `inputBindings`), each path one edit, and (3) does not fire an `action.event` while `locked`
 is true (`Node` sets `locked` for such a component while review is pending). An input, and a
 container that shows tracked text of its own (`ALWAYS_FRAMED` in `frame-policy.ts`: Question,
 StylePreview, Tabs; a test derives the list from the catalogs), is always inside its `ReviewFrame`, so a
@@ -1374,7 +1493,7 @@ runtime in any language.
 | Text | Language | Why |
 | --- | --- | --- |
 | Buttons, banners, hints, placeholders, counters, error and capacity notices, screen-reader labels, the settings screen | the app's | the plugin's own wording |
-| Month and weekday names, the date in a `DateTimeInput`, time stamps (`datetime-text.ts`) | the app's, from the locale files (`date.*`, `time.*`), never `Intl` | Hermes ships a partial `Intl`, and the app's language may differ from the device's |
+| Month and weekday names, the date in a `DateTimeInput`, the period in a `DateRangeInput`, time stamps (`datetime-text.ts`, `date-range-logic.ts`) | the app's, from the locale files (`date.*`, `time.*`), never `Intl` | Hermes ships a partial `Intl`, and the app's language may differ from the device's |
 | Notices, change-log lines and the tokens of names and values stored in a row | the app's, worded when drawn | see "Rows" below |
 | The default message of `required`, `length`, `numeric`, `email` under a field | the app's (`check-text.ts`, `shared/eval/check-failure.ts`) | shown when the agent gave a rule no message; the function's result is unchanged |
 | Labels, options, check messages, Markdown, surface ids, action names | as the agent wrote them | the agent's content |

@@ -2,7 +2,8 @@
  * A readable list of what the user entered, in display order. Used in the prompt sent to
  * the agent on submit, next to the spec action JSON.
  */
-import { isOpenChoicePicker, isQuestion } from "../a2ui/catalogs";
+import { inputProperties, isDateRangeInput, isOpenChoicePicker, isQuestion } from "../a2ui/catalogs";
+import { parseDay, spanDays } from "../date-range";
 import { getPathOf, isDataBinding } from "../a2ui/dynamic";
 import { pathsOverlap, readPaths } from "../eval/reads";
 import { deleteAt, resolvePath } from "../model/pointer";
@@ -74,17 +75,35 @@ function openChoiceAnswer(node: VisitedNode, name: string): string {
 }
 
 /**
+ * The answer of a `DateRangeInput`: both days as stored, joined by an en dash, and the length
+ * when both are days (`2026-12-17 – 2026-12-20 (4 days)`; both ends count). A missing day is
+ * "(empty)"; text that is not a day is quoted as it is, without a length.
+ */
+function dateRangeAnswer(node: VisitedNode, name: string): string {
+  const { component, scope } = node;
+  const start = evaluateString(component.start, scope).value.trim();
+  const end = evaluateString(component.end, scope).value.trim();
+  if (!start && !end) return `${name}: (empty)`;
+  const first = parseDay(start);
+  const last = parseDay(end);
+  const days = first && last ? spanDays(first, last) : 0;
+  const length = days > 0 ? ` (${days} ${days === 1 ? "day" : "days"})` : "";
+  return `${name}: ${start || "(empty)"} – ${end || "(empty)"}${length}`;
+}
+
+/**
  * The lines of one input: its entry, then the lines of a multi-line answer if any. `question`
  * is the title of the `Question` the input sits in (empty outside one): it names an input that
  * has no label of its own.
  */
-function inputLines(node: VisitedNode, openChoice: boolean, question: string, hidden = false): string[] {
+function inputLines(node: VisitedNode, openChoice: boolean, question: string, hidden = false, dateRange = false): string[] {
   const { component, scope } = node;
   const label = component.label !== undefined ? stripMarkdown(evaluateString(component.label, scope).value) : "";
   const name = label || question || component.id;
   // It reads what the user typed into a password-style field.
   if (hidden) return [`${name}: (hidden)`];
   if (openChoice) return [openChoiceAnswer(node, name)];
+  if (dateRange) return [dateRangeAnswer(node, name)];
   switch (component.component) {
     case "CheckBox":
       return [`${evaluateBoolean(component.value, scope).value ? "[x]" : "[ ]"} ${name}`];
@@ -180,8 +199,12 @@ export function summarizeAnswers(state: SurfaceState, functions: FunctionRegistr
   const nodes: VisitedNode[] = [];
   const outcome = walkRendered(worded, functions, (node) => nodes.push(node));
   const reads = (node: VisitedNode): boolean => {
-    if (hidden.length === 0 || node.component.value === undefined) return false;
-    return readPaths(node.component.value, node.scope).some((path) => hidden.some((password) => pathsOverlap(password, path)));
+    if (hidden.length === 0) return false;
+    return inputProperties(node.component.component).some(
+      (property) =>
+        node.component[property] !== undefined &&
+        readPaths(node.component[property], node.scope).some((path) => hidden.some((password) => pathsOverlap(password, path))),
+    );
   };
   const lines: string[] = [];
   const itemDepths: number[] = [];
@@ -204,10 +227,11 @@ export function summarizeAnswers(state: SurfaceState, functions: FunctionRegistr
     }
     // The mix-in component is told by the catalog it resolves to, not by its name alone.
     const open = isOpenChoicePicker(node.component, state.catalogId);
+    const dateRange = isDateRangeInput(node.component, state.catalogId);
     if (open) openChoice = true;
-    if (open || INPUT_TYPES.has(node.component.component)) {
+    if (open || dateRange || INPUT_TYPES.has(node.component.component)) {
       const indent = `${"  ".repeat(itemDepths.length)}${itemDepths.length ? "  " : ""}`;
-      const [entry, ...block] = inputLines(node, open, questions.length ? questions[questions.length - 1]!.title : "", reads(node));
+      const [entry, ...block] = inputLines(node, open, questions.length ? questions[questions.length - 1]!.title : "", reads(node), dateRange);
       lines.push(`${indent}- ${entry}`);
       // The lines of a multi-line answer sit under their entry.
       for (const line of block) lines.push(`${indent}    ${line}`);

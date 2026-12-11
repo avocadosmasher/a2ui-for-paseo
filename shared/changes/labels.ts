@@ -17,7 +17,7 @@
  *
  * No catalog JSON is imported here (unlike `./view.ts`), so client code may import this.
  */
-import { QUESTION } from "../a2ui/catalogs";
+import { QUESTION, inputProperties } from "../a2ui/catalogs";
 import { isChildTemplate } from "../a2ui/dynamic";
 import { ACCESSIBILITY_KEY, ROOT_COMPONENT_ID } from "../a2ui/spec";
 import type { ChildTemplate, ComponentDef } from "../a2ui/types";
@@ -85,7 +85,8 @@ export function captionOf(def: ComponentDef | undefined): string {
 export function slotLabelPart(def: ComponentDef, propPath: string, scope: FunctionScope, caption: string, question = ""): LabelPart {
   const isQuestionNode = def.component === QUESTION;
   const own = ownName(def, scope) || (isQuestionNode ? shorten(questionTitle(def, scope), MAX_LABEL_CHARS) : "");
-  const base = own || caption || (def.value !== undefined ? question : "") || humanizeId(def.id);
+  const isInput = inputProperties(def.component).some((prop) => def[prop] !== undefined);
+  const base = own || caption || (isInput ? question : "") || humanizeId(def.id);
   if (propPath === "value" || propPath === "text") return base;
   if (propPath === "label" || (isQuestionNode && propPath === "title")) return partToken(humanizeId(def.id), propPath);
   const last = propPath.split("/").pop()!;

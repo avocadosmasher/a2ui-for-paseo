@@ -5,25 +5,23 @@
  *
  * The stored value has no language. What the user reads (month and weekday names, the date
  * in the field) is worded from the locale files (`datetime-text.ts`), in the app's language. */
-import { Icon, Modal, ScrollView } from "@getpaseo/plugin/client/ui";
+import { Modal, ScrollView } from "@getpaseo/plugin/client/ui";
 import { useState, type ReactNode } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Text, View } from "react-native";
 import { evaluateString } from "../../shared/eval/evaluate";
 import type { Translate } from "../message";
 import { useRenderContext, useSelectableText, type Layout, type Theme } from "../renderer/context";
-import { FONT_BODY, FONT_CAPTION, FONT_SMALL, MIN_TOUCH, leafMargin } from "../renderer/styles";
-import { fullDateText, mediumDateText, monthYearText, weekdayInitials } from "./datetime-text";
+import { FONT_SMALL, leafMargin } from "../renderer/styles";
+import { MonthGrid, MonthHeader, PickerField, TextButton, sameYmd, today } from "./calendar";
+import { fullDateText, mediumDateText, outOfRangeText } from "./datetime-text";
 import {
   dateAllowed,
   hmText,
   modeOf,
-  monthGrid,
   parseBound,
   parseValue,
-  shiftMonth,
   valueAllowed,
   writeValue,
-  ymdText,
   type Bound,
   type Hms,
   type ParsedValue,
@@ -44,60 +42,9 @@ const TIME_STYLES: Record<TimePickerStyle, (props: TimePartProps) => ReactNode> 
   wheels: WheelTime,
 };
 
-function today(): Ymd {
-  const now = new Date();
-  return { year: now.getFullYear(), month: now.getMonth() + 1, day: now.getDate() };
-}
 function clockNow(): Hms {
   const now = new Date();
   return { hour: now.getHours(), minute: now.getMinutes(), second: 0 };
-}
-
-function IconButton({ icon, label, onPress, disabled, theme }: { icon: string; label: string; onPress(): void; disabled?: boolean; theme: Theme }) {
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      accessibilityState={{ disabled: !!disabled }}
-      disabled={disabled}
-      onPress={onPress}
-      style={({ pressed }) => ({
-        width: MIN_TOUCH,
-        height: MIN_TOUCH,
-        alignItems: "center",
-        justifyContent: "center",
-        borderRadius: MIN_TOUCH / 2,
-        opacity: disabled ? 0.35 : pressed ? 0.6 : 1,
-      })}
-    >
-      <Icon name={icon} size={20} color={theme.colors.foreground} />
-    </Pressable>
-  );
-}
-
-function TextButton({ label, onPress, theme, primary, disabled }: { label: string; onPress(): void; theme: Theme; primary?: boolean; disabled?: boolean }) {
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      accessibilityState={{ disabled: !!disabled }}
-      disabled={disabled}
-      onPress={onPress}
-      style={({ pressed }) => ({
-        minHeight: MIN_TOUCH,
-        paddingHorizontal: 18,
-        borderRadius: 8,
-        alignItems: "center",
-        justifyContent: "center",
-        backgroundColor: primary ? theme.colors.accent : theme.colors.surface2,
-        borderWidth: primary ? 0 : 1,
-        borderColor: theme.colors.border,
-        opacity: disabled ? 0.45 : pressed ? 0.8 : 1,
-      })}
-    >
-      <Text style={{ color: primary ? theme.colors.accentForeground : theme.colors.foreground, fontSize: FONT_BODY, fontWeight: "600" }}>{label}</Text>
-    </Pressable>
-  );
 }
 
 interface PickerProps {
@@ -116,13 +63,6 @@ interface PickerProps {
   onGrab(grabbed: boolean): void;
 }
 
-function outOfRangeText(t: Translate, min: Bound | null, max: Bound | null): string {
-  if (min && max) return t("picker.outOfRangeBetween", { min: boundText(min), max: boundText(max) });
-  if (min) return t("picker.outOfRangeFrom", { min: boundText(min) });
-  if (max) return t("picker.outOfRangeUntil", { max: boundText(max) });
-  return t("picker.outOfRange");
-}
-
 function Picker({ mode, initial, min, max, theme, layout, t, onDone, timeStyle, onGrab }: PickerProps) {
   const start = initial?.date ?? today();
   const [date, setDate] = useState<Ymd | null>(initial?.date ?? null);
@@ -135,7 +75,6 @@ function Picker({ mode, initial, min, max, theme, layout, t, onDone, timeStyle, 
   const canFinish = allowed && (mode === "time" || effectiveDate !== null);
   const finish = (nextDate: Ymd | null = effectiveDate, nextTime: Hms | null = showTime ? time : null) =>
     onDone(writeValue(mode, nextDate, nextTime, initial));
-  const move = (delta: number) => setView((current) => shiftMonth(current.year, current.month, delta));
   const todayYmd = today();
   const TimePart = TIME_STYLES[timeStyle];
   const allowedTime = (candidate: Hms) => timeAllowedOn(mode, effectiveDate, candidate, min, max);
@@ -149,67 +88,17 @@ function Picker({ mode, initial, min, max, theme, layout, t, onDone, timeStyle, 
     <View style={{ gap: 12 }}>
       {showDate ? (
         <View>
-          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
-            <IconButton icon="ChevronsLeft" label={t("picker.previousYear")} onPress={() => move(-12)} theme={theme} />
-            <IconButton icon="ChevronLeft" label={t("picker.previousMonth")} onPress={() => move(-1)} theme={theme} />
-            {/* Takes the room the four 44 pt buttons leave; a long month name shrinks instead of pushing them out. */}
-            <Text
-              accessibilityRole="header"
-              accessibilityLiveRegion="polite"
-              numberOfLines={1}
-              adjustsFontSizeToFit
-              style={{ flex: 1, minWidth: 0, textAlign: "center", color: theme.colors.foreground, fontSize: FONT_BODY, fontWeight: "700" }}
-            >
-              {monthYearText(t, view.year, view.month)}
-            </Text>
-            <IconButton icon="ChevronRight" label={t("picker.nextMonth")} onPress={() => move(1)} theme={theme} />
-            <IconButton icon="ChevronsRight" label={t("picker.nextYear")} onPress={() => move(12)} theme={theme} />
-          </View>
-          <View style={{ flexDirection: "row" }} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-            {weekdayInitials(t).map((name, index) => (
-              <Text key={index} style={{ flex: 1, textAlign: "center", color: theme.colors.foregroundMuted, fontSize: FONT_SMALL, paddingVertical: 4 }}>
-                {name}
-              </Text>
-            ))}
-          </View>
-          {monthGrid(view.year, view.month).map((week, row) => (
-            <View key={row} style={{ flexDirection: "row" }}>
-              {week.map((day, column) => {
-                if (day === null) return <View key={column} style={{ flex: 1, height: MIN_TOUCH }} />;
-                const cell: Ymd = { year: view.year, month: view.month, day };
-                const selected = date !== null && date.year === cell.year && date.month === cell.month && date.day === cell.day;
-                const isToday = todayYmd.year === cell.year && todayYmd.month === cell.month && todayYmd.day === cell.day;
-                const enabled = dateAllowed(cell, min, max);
-                return (
-                  <Pressable
-                    key={column}
-                    accessibilityRole="button"
-                    accessibilityLabel={fullDateText(t, cell)}
-                    accessibilityState={{ selected, disabled: !enabled }}
-                    disabled={!enabled}
-                    onPress={() => {
-                      setDate(cell);
-                      if (mode === "date") finish(cell, null);
-                    }}
-                    style={({ pressed }) => ({
-                      flex: 1,
-                      height: MIN_TOUCH,
-                      margin: 1,
-                      alignItems: "center",
-                      justifyContent: "center",
-                      borderRadius: 8,
-                      borderWidth: isToday && !selected ? 1 : 0,
-                      borderColor: theme.colors.accent,
-                      backgroundColor: selected ? theme.colors.accent : "transparent",
-                      opacity: !enabled ? 0.3 : pressed ? 0.7 : 1,
-                    })}
-                  >
-                    <Text style={{ color: selected ? theme.colors.accentForeground : theme.colors.foreground, fontSize: FONT_BODY, fontWeight: selected ? "700" : "400" }}>{day}</Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-          ))}
+          <MonthHeader view={view} onChange={setView} theme={theme} t={t} />
+          <MonthGrid
+            view={view}
+            theme={theme}
+            t={t}
+            look={(cell) => ({ role: sameYmd(date, cell) ? "single" : null, enabled: dateAllowed(cell, min, max), label: fullDateText(t, cell) })}
+            onPick={(cell) => {
+              setDate(cell);
+              if (mode === "date") finish(cell, null);
+            }}
+          />
         </View>
       ) : null}
       {showTime ? (
@@ -241,10 +130,6 @@ function Picker({ mode, initial, min, max, theme, layout, t, onDone, timeStyle, 
       </View>
     </View>
   );
-}
-
-function boundText(bound: Bound): string {
-  return [bound.date ? ymdText(bound.date) : "", bound.time ? hmText(bound.time) : ""].filter(Boolean).join(" ");
 }
 
 export function DateTimeInputComponent({ def, scope, a11y }: ComponentProps) {
@@ -297,35 +182,21 @@ export function DateTimeInputComponent({ def, scope, a11y }: ComponentProps) {
 
   return (
     <View style={{ margin: leafMargin(layout) }}>
-      {shownName ? (
-        <Text selectable={selectable} style={{ color: theme.colors.foregroundMuted, fontSize: FONT_CAPTION, marginBottom: 4 }}>
-          {shownName}
-        </Text>
-      ) : null}
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={a11y.label ?? t("picker.value", { name: title, value: shown || t("picker.notSet") })}
-        accessibilityHint={a11y.hint ?? (disabled ? undefined : t("picker.hint"))}
-        accessibilityState={{ disabled, expanded: open }}
+      <PickerField
+        shownName={shownName}
+        selectable={selectable}
+        text={shown}
+        placeholder={placeholder}
+        icon={icon}
+        spoken={a11y.label ?? t("picker.value", { name: title, value: shown || t("picker.notSet") })}
+        hint={a11y.hint ?? (disabled ? undefined : t("picker.hint"))}
         disabled={disabled}
-        onPress={() => setOpen(true)}
-        style={({ pressed }) => ({
-          minHeight: MIN_TOUCH,
-          flexDirection: "row",
-          alignItems: "center",
-          paddingHorizontal: 12,
-          borderRadius: 8,
-          borderWidth: 1,
-          borderColor: showErrors && failures.length ? theme.colors.statusDanger : theme.colors.border,
-          backgroundColor: disabled ? theme.colors.surface1 : theme.colors.surface2,
-          opacity: pressed ? 0.8 : disabled && !locked ? 0.6 : 1,
-        })}
-      >
-        <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, color: shown ? theme.colors.foreground : theme.colors.foregroundMuted, fontSize: FONT_BODY }}>
-          {shown || placeholder}
-        </Text>
-        <Icon name={icon} size={18} color={theme.colors.foregroundMuted} />
-      </Pressable>
+        locked={locked}
+        open={open}
+        invalid={showErrors && failures.length > 0}
+        onOpen={() => setOpen(true)}
+        theme={theme}
+      />
       <CheckMessages failures={failures} visible={showErrors} />
       <Modal title={title} open={open} onOpenChange={setOpen}>
         {timeStyle === "wheels" && mode !== "date" ? (

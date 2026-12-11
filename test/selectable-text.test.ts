@@ -70,8 +70,9 @@ const LEFT_OUT: { file: string; tag: string; why: string }[] = [
   { file: "client/components/Question.tsx", tag: "selectable={false}", why: "the invisible copy that measures the summary" },
   { file: "client/components/TextField.tsx", tag: "selectable={false}", why: "the invisible copy that sizes a web field" },
   { file: "client/components/time-picker/StepperTime.tsx", tag: 'accessibilityRole="adjustable"', why: "the hour and minute steppers are controls" },
-  { file: "client/components/DateTimeInput.tsx", tag: 'accessibilityRole="header"', why: "month and year above the day grid of the picker" },
-  { file: "client/components/DateTimeInput.tsx", tag: "paddingVertical: 4", why: "weekday initials of the picker, hidden from screen readers" },
+  // The month header and the day grid both date pickers draw (DateTimeInput, DateRangeInput).
+  { file: "client/components/calendar.tsx", tag: 'accessibilityRole="header"', why: "month and year above the day grid of the picker" },
+  { file: "client/components/calendar.tsx", tag: "paddingVertical: 4", why: "weekday initials of the picker, hidden from screen readers" },
   { file: "client/components/time-picker/StepperTime.tsx", tag: "marginHorizontal: 2", why: 'the ":" between the time steppers' },
   { file: "client/renderer/SurfaceView.tsx", tag: "accessibilityLabel={label}", why: '"Saving" with its moving dots, a passing status' },
   { file: "client/settings/PromptSettings.tsx", tag: "", why: "the settings screen, not a form" },

@@ -3,7 +3,7 @@
  * nesting depth, components that are not reachable, how many components the form expands
  * to with its data, media URLs that would carry user input, and expressions that fail.
  */
-import { OPEN_CHOICE_PICKER, isOpenChoicePicker } from "../../shared/a2ui/catalogs";
+import { INPUT_COMPONENTS, OPEN_CHOICE_PICKER, inputProperties, isOpenChoicePicker } from "../../shared/a2ui/catalogs";
 import { getPathOf, hasDynamicPart, isChildTemplate, isDataBinding } from "../../shared/a2ui/dynamic";
 import { ROOT_COMPONENT_ID } from "../../shared/a2ui/spec";
 import type { ComponentDef } from "../../shared/a2ui/types";
@@ -25,8 +25,8 @@ export const MAX_SURFACE_REGEX_STEPS = 1_000_000;
 /** Expression failures listed in one tool result. */
 const MAX_REPORTED_PROBLEMS = 5;
 
-/** Components that write what the user enters to the path their `value` is bound to. */
-const INPUT_TYPES = new Set(["TextField", "CheckBox", "ChoicePicker", "Slider", "DateTimeInput", OPEN_CHOICE_PICKER]);
+/** Components that write what the user enters to the paths their input properties are bound to (`value`; `start` and `end`). */
+const INPUT_TYPES: ReadonlySet<string> = new Set(INPUT_COMPONENTS);
 /** Media URL properties: fetched while the form is only looked at, or opened by one tap on a card. */
 const MEDIA_URL_PROPERTIES: Record<string, readonly string[]> = {
   Image: ["url"],
@@ -239,14 +239,18 @@ export function renderedFindings(state: SurfaceState, functions: FunctionRegistr
   // (`shapeNodes`), so an empty list hides nothing from this check.
   const mediaNodes = [...nodes, ...shapeNodes(state, functions)];
   for (const node of mediaNodes) {
-    if (!INPUT_TYPES.has(node.component.component) || !isDataBinding(node.component.value)) continue;
-    try {
-      const path = resolvePath(getPathOf(node.component.value), node.scope.scopePath);
-      const input = { path, id: node.component.id, type: node.component.component };
-      if (!writtenAt.has(path)) writtenAt.set(path, input);
-      for (const prefix of prefixesOf(path)) if (!writtenBelow.has(prefix)) writtenBelow.set(prefix, input);
-    } catch {
-      // An invalid path writes nowhere.
+    if (!INPUT_TYPES.has(node.component.component)) continue;
+    for (const property of inputProperties(node.component.component)) {
+      const binding = node.component[property];
+      if (!isDataBinding(binding)) continue;
+      try {
+        const path = resolvePath(getPathOf(binding), node.scope.scopePath);
+        const input = { path, id: node.component.id, type: node.component.component };
+        if (!writtenAt.has(path)) writtenAt.set(path, input);
+        for (const prefix of prefixesOf(path)) if (!writtenBelow.has(prefix)) writtenBelow.set(prefix, input);
+      } catch {
+        // An invalid path writes nowhere.
+      }
     }
   }
   const inputTouching = (read: string): Input | undefined => {

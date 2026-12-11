@@ -121,11 +121,11 @@ describe("the mix-in catalog document", () => {
       expect(properties.component, name).toEqual({ const: name });
       const required = ((definition.allOf ?? []) as Schema[]).flatMap((part) => (Array.isArray(part.required) ? (part.required as string[]) : []));
       expect([...((definition.required ?? []) as string[]), ...required], name).toContain("component");
-      // `allOf` only mixes in a trait (`Checkable`), as the basic ChoicePicker does; no ComponentCommon.
-      // A component without a trait is one flat object, as the basic Card is.
+      // `allOf` only mixes in a trait (`Checkable`), as the basic ChoicePicker and DateTimeInput do;
+      // no ComponentCommon. A component without a trait is one flat object, as the basic Card is.
       const parts = (definition.allOf ?? []) as Schema[];
       const traits = parts.filter((part) => typeof part.$ref === "string").map((part) => part.$ref);
-      if (name === OPEN_CHOICE_PICKER) {
+      if (name === OPEN_CHOICE_PICKER || name === "DateRangeInput") {
         expect(traits, name).toEqual(["common_types.json#/$defs/Checkable"]);
         expect(parts.filter((part) => typeof part.$ref !== "string"), name).toHaveLength(1);
       } else {
@@ -195,7 +195,7 @@ describe("the mix-in catalog document", () => {
     expect(catalogDefining(QUESTION)).toBe(PASEO_CATALOG_ID);
     expect(catalogDefining("Nope")).toBeNull();
     expect(catalogDefining("constructor")).toBeNull();
-    expect([...RENDERED_BY_CATALOG[PASEO_CATALOG_ID]!]).toEqual([OPEN_CHOICE_PICKER, QUESTION, "StylePreview"]);
+    expect([...RENDERED_BY_CATALOG[PASEO_CATALOG_ID]!]).toEqual([OPEN_CHOICE_PICKER, QUESTION, "StylePreview", "DateRangeInput"]);
   });
 
   it("gives OpenChoicePicker the properties of the basic ChoicePicker plus otherLabel", () => {
@@ -374,7 +374,7 @@ describe("validation of forms that use the mix-in catalog", () => {
 
   it("rejects a basic component tagged with the mix-in catalog", () => {
     expect(issuesOf(create([root({ "@catalogId": PASEO_CATALOG_ID }), picker()]))).toEqual([
-      `/messages/0/createSurface/components/0/@catalogId: "Column" is not in catalog "${PASEO_CATALOG_ID}" (it has: OpenChoicePicker, Question, StylePreview): remove "@catalogId"`,
+      `/messages/0/createSurface/components/0/@catalogId: "Column" is not in catalog "${PASEO_CATALOG_ID}" (it has: OpenChoicePicker, Question, StylePreview, DateRangeInput): remove "@catalogId"`,
     ]);
   });
 
@@ -397,7 +397,7 @@ describe("validation of forms that use the mix-in catalog", () => {
     const current = surfacesAfter(create([root(basic), untagged()], surface));
     expect(issuesOf(update([untagged({ label: "When" })]), current)).toEqual([]);
     expect(issuesOf(update([{ id: "note", component: "Text", text: "x" }, root({ ...basic, children: ["when", "note"] })]), current)).toEqual([
-      `/messages/0/updateComponents/components/0: "Text" is not in catalog "${PASEO_CATALOG_ID}", the default of this surface (it has: OpenChoicePicker, Question, StylePreview): add "@catalogId":"${BASIC_CATALOG_ID}" to this component`,
+      `/messages/0/updateComponents/components/0: "Text" is not in catalog "${PASEO_CATALOG_ID}", the default of this surface (it has: OpenChoicePicker, Question, StylePreview, DateRangeInput): add "@catalogId":"${BASIC_CATALOG_ID}" to this component`,
     ]);
     expect(issuesOf(update([check({})]), current)).toEqual([
       `/messages/0/updateComponents/components/0/@checks/0/condition: "required" resolves to the surface default catalog "${PASEO_CATALOG_ID}", which has no functions: add "catalogId": "${BASIC_CATALOG_ID}" to this call`,
@@ -412,7 +412,7 @@ describe("validation of forms that use the mix-in catalog", () => {
     // One message for the surface, at the place to change, not one per basic component; the
     // fix comes first, in one sentence.
     expect(issues).toEqual([
-      `/messages/0/createSurface/catalogId: Use "catalogId":"${BASIC_CATALOG_ID}" here and put "@catalogId":"${PASEO_CATALOG_ID}" on each OpenChoicePicker, Question and StylePreview component instead. Catalog "${PASEO_CATALOG_ID}" has only OpenChoicePicker, Question and StylePreview and no functions, so as the surface default it leaves the other components and every function call without a catalog. (To keep this default instead, every other component needs "@catalogId":"${BASIC_CATALOG_ID}" and every function call "catalogId":"${BASIC_CATALOG_ID}".)`,
+      `/messages/0/createSurface/catalogId: Use "catalogId":"${BASIC_CATALOG_ID}" here and put "@catalogId":"${PASEO_CATALOG_ID}" on each OpenChoicePicker, Question, StylePreview and DateRangeInput component instead. Catalog "${PASEO_CATALOG_ID}" has only OpenChoicePicker, Question, StylePreview and DateRangeInput and no functions, so as the surface default it leaves the other components and every function call without a catalog. (To keep this default instead, every other component needs "@catalogId":"${BASIC_CATALOG_ID}" and every function call "catalogId":"${BASIC_CATALOG_ID}".)`,
     ]);
     // Following the first advice gives a valid form.
     expect(issuesOf(create(components.map((component) => (component.component === OPEN_CHOICE_PICKER ? picker() : component))))).toEqual([]);
@@ -468,7 +468,7 @@ describe("validation of forms that use the mix-in catalog", () => {
 
   it("names an unknown component with the catalogs that could have it", () => {
     expect(issuesOf(create([root(), { id: "when", component: "OpenChoice", "@catalogId": PASEO_CATALOG_ID }]))[0]).toContain(
-      `/components/1/component: unknown component "OpenChoice"; catalog "${PASEO_CATALOG_ID}" has: OpenChoicePicker, Question, StylePreview; the basic catalog has: Text, `,
+      `/components/1/component: unknown component "OpenChoice"; catalog "${PASEO_CATALOG_ID}" has: OpenChoicePicker, Question, StylePreview, DateRangeInput; the basic catalog has: Text, `,
     );
     expect(issuesOf(create([root(), { id: "when", component: "OpenChoice" }]))[0]).toContain('/components/1/component: unknown component "OpenChoice"; the basic catalog has: Text, ');
   });

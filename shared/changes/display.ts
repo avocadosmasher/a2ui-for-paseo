@@ -7,6 +7,7 @@
  * Used by the server (to detect changes) and by the client (to show "old -> new" next to a
  * component), so both sides must agree: keep this module free of platform code.
  */
+import { inputProperties } from "../a2ui/catalogs";
 import { getPathOf, isDataBinding } from "../a2ui/dynamic";
 import { evaluateSafe, evaluateString } from "../eval/evaluate";
 import type { ComponentDef } from "../a2ui/types";
@@ -97,7 +98,8 @@ export function displayValue(def: ComponentDef, propPath: string, scope: Functio
 
 /**
  * Absolute data path a property is bound to when it is a plain "@path" binding, else null.
- * An input component writes the user's edits to the path its "value" is bound to.
+ * An input component writes the user's edits to the paths its input properties are bound to
+ * (`inputBindings`).
  */
 export function boundDataPath(value: unknown, scopePath: string): string | null {
   if (!isDataBinding(value)) return null;
@@ -106,4 +108,25 @@ export function boundDataPath(value: unknown, scopePath: string): string | null 
   } catch {
     return null;
   }
+}
+
+/** One property of a component through which the user's edits reach the data, and its absolute path. */
+export interface InputBinding {
+  prop: string;
+  path: string;
+}
+
+/**
+ * Where a component writes what the user enters: each of its input properties
+ * (`inputProperties`: `value`, or `start` and `end` of a `DateRangeInput`) that is a plain
+ * `@path` binding, with its absolute path. Empty for a component that writes nothing (a
+ * `Text`, an input whose value is a literal or a call).
+ */
+export function inputBindings(def: ComponentDef, scopePath: string): InputBinding[] {
+  const out: InputBinding[] = [];
+  for (const prop of inputProperties(def.component)) {
+    const path = boundDataPath(def[prop], scopePath);
+    if (path !== null) out.push({ prop, path });
+  }
+  return out;
 }

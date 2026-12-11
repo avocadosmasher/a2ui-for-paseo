@@ -204,6 +204,9 @@
     "monthYear": "{{month}} {{year}}",
     "medium": "{{month}} {{day}}, {{year}}",
     "full": "{{weekday}}, {{month}} {{day}}, {{year}}",
+    "monthDay": "{{month}} {{day}}",
+    "range": "{{from}} – {{to}}",
+    "rangeSameYear": "{{from}} – {{to}}, {{year}}",
     "month": {
       "1": "January",
       "2": "February",
@@ -250,6 +253,31 @@
       "5": "F",
       "6": "S"
     }
+  },
+  "range": {
+    "select": "Select dates",
+    "title": "Dates",
+    "withDays_one": "{{range}} ({{count}} day)",
+    "withDays_other": "{{range}} ({{count}} days)",
+    "from": "From {{from}}",
+    "until": "Until {{to}}",
+    "spoken_one": "{{from}} to {{to}}, {{count}} day",
+    "spoken_other": "{{from}} to {{to}}, {{count}} days",
+    "pickStart": "Tap the first day.",
+    "pickEnd": "From {{from}}: tap the last day.",
+    "lengthBetween": "{{min}} to {{max}} days",
+    "lengthAtMost_one": "Up to {{count}} day",
+    "lengthAtMost_other": "Up to {{count}} days",
+    "lengthAtLeast_one": "At least {{count}} day",
+    "lengthAtLeast_other": "At least {{count}} days",
+    "tooShort_one": "The period must be at least {{count}} day.",
+    "tooShort_other": "The period must be at least {{count}} days.",
+    "tooLong_one": "The period can be at most {{count}} day.",
+    "tooLong_other": "The period can be at most {{count}} days.",
+    "dayStart": "{{date}}, first day",
+    "dayEnd": "{{date}}, last day",
+    "daySingle": "{{date}}, first and last day",
+    "dayInside": "{{date}}, in the period"
   },
   "time": {
     "hourCycle": "12",
@@ -449,7 +477,9 @@
       "borderWidth": "borderWidth",
       "cornerRadius": "cornerRadius",
       "padding": "padding",
-      "opacity": "opacity"
+      "opacity": "opacity",
+      "start": "start",
+      "end": "end"
     },
     "notice": {
       "more": "More changes were made; check the whole form.",

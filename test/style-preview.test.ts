@@ -291,8 +291,8 @@ describe("the tool description with StylePreview", () => {
     const properties = Object.keys(catalog.components.StylePreview!.properties as Schema).filter((name) => name !== "component" && name !== "weight");
     expect(STYLE_PREVIEW_RULE.express).toContain(`StylePreview(${properties.map((name) => (name === "child" ? name : `${name}?`)).join(", ")})`);
     expect(STYLE_PREVIEW_RULE.json).toContain(`StylePreview (${properties.map((name) => (name === "child" ? "child*:id" : name)).join(", ")};`);
-    // JSON: the tag is said once for all three components.
-    expect(MIX_IN_CATALOG_RULE).toContain("OpenChoicePicker, Question and StylePreview");
+    // JSON: the tag is said once for all the mix-in components.
+    expect(MIX_IN_CATALOG_RULE).toContain("OpenChoicePicker, Question, StylePreview and DateRangeInput");
   });
 
   it("describes StylePreview truthfully: the positional order of the official prompt generator", async () => {

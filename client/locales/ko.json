@@ -204,6 +204,9 @@
     "monthYear": "{{year}}년 {{month}}",
     "medium": "{{year}}년 {{month}} {{day}}일",
     "full": "{{year}}년 {{month}} {{day}}일 {{weekday}}",
+    "monthDay": "{{month}} {{day}}일",
+    "range": "{{from}} – {{to}}",
+    "rangeSameYear": "{{year}}년 {{from}} – {{to}}",
     "month": {
       "1": "1월",
       "2": "2월",
@@ -250,6 +253,31 @@
       "5": "금",
       "6": "토"
     }
+  },
+  "range": {
+    "select": "기간 선택",
+    "title": "기간",
+    "withDays_one": "{{range}} ({{count}}일)",
+    "withDays_other": "{{range}} ({{count}}일)",
+    "from": "{{from}}부터",
+    "until": "{{to}}까지",
+    "spoken_one": "{{from}}부터 {{to}}까지, {{count}}일",
+    "spoken_other": "{{from}}부터 {{to}}까지, {{count}}일",
+    "pickStart": "첫날을 누르세요.",
+    "pickEnd": "{{from}}부터: 마지막 날을 누르세요.",
+    "lengthBetween": "{{min}}~{{max}}일",
+    "lengthAtMost_one": "최대 {{count}}일",
+    "lengthAtMost_other": "최대 {{count}}일",
+    "lengthAtLeast_one": "최소 {{count}}일",
+    "lengthAtLeast_other": "최소 {{count}}일",
+    "tooShort_one": "기간은 최소 {{count}}일이어야 합니다.",
+    "tooShort_other": "기간은 최소 {{count}}일이어야 합니다.",
+    "tooLong_one": "기간은 최대 {{count}}일까지 고를 수 있습니다.",
+    "tooLong_other": "기간은 최대 {{count}}일까지 고를 수 있습니다.",
+    "dayStart": "{{date}}, 첫날",
+    "dayEnd": "{{date}}, 마지막 날",
+    "daySingle": "{{date}}, 첫날이자 마지막 날",
+    "dayInside": "{{date}}, 기간 안"
   },
   "time": {
     "hourCycle": "12",
@@ -449,7 +477,9 @@
       "borderWidth": "테두리 두께",
       "cornerRadius": "모서리 둥글기",
       "padding": "안쪽 여백",
-      "opacity": "불투명도"
+      "opacity": "불투명도",
+      "start": "시작일",
+      "end": "종료일"
     },
     "notice": {
       "more": "바뀐 곳이 더 있습니다. 양식 전체를 살펴보세요.",

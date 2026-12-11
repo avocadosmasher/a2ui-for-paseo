@@ -58,6 +58,8 @@ export const STORED_EN = {
     cornerRadius: "cornerRadius",
     padding: "padding",
     opacity: "opacity",
+    start: "start",
+    end: "end",
   },
   notice: {
     more: "More changes were made; check the whole form.",
