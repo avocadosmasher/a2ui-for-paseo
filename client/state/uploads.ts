@@ -1,0 +1,240 @@
+/**
+ * Uploads of attachment fields, outside React (rows are virtualised and a form moves to a new
+ * row when a turn ends; an upload must survive both, like the outbox's edits).
+ *
+ * One upload: `attachment.begin` (the daemon checks the field's limits and gives the id), the
+ * bytes in chunks of `CHUNK_BYTES` (each chunk retried a few times; the daemon accepts a chunk
+ * sent twice), then `attachment.finish`, which answers with the reference. The reference then
+ * waits here until the field takes it (`take`) and writes it into its value with the form's
+ * `setValue`: from there it is an edit of that one path like any other (outbox, draft,
+ * conflict, change tracking). A field that is not drawn when the upload ends takes it when it
+ * is drawn again.
+ *
+ * A failed upload stays in the list with its message and can be retried or removed; removing
+ * a running one stops it and tells the daemon to delete what arrived.
+ *
+ * The thumbnail of an image this device picked is kept here by the attachment's id, in memory
+ * (`previewOf`); other devices, and this one after a restart, show the name and size.
+ */
+import { CHUNK_BYTES, chunkCount, chunkRange, encodeChunk, type AttachmentKind, type AttachmentRef } from "../../shared/attachments";
+import type { UploadRpcResult } from "../../shared/protocol/rpc";
+import type { PendingUpload } from "../components/attachment-logic";
+import type { PickedFile } from "../media/types";
+import { msg, type Message } from "../message";
+import { refusalMessage as rpcRefusal } from "./rpc-message";
+
+/** The four requests, as the form's surface view binds them (`useRpc`). */
+export interface UploadTransport {
+  begin(input: { agentId: string; surfaceId: string; componentId: string; name: string; mimeType: string; size: number; kind: AttachmentKind; durationMs?: number }): Promise<UploadRpcResult>;
+  chunk(bytes: Uint8Array): Promise<UploadRpcResult>;
+  finish(input: { agentId: string; surfaceId: string; id: string }): Promise<UploadRpcResult>;
+  remove(input: { agentId: string; surfaceId: string; id: string }): Promise<UploadRpcResult>;
+}
+
+/** Where an upload goes: the form, the field (component) and the field's key on this device. */
+export interface UploadTarget {
+  transport: UploadTransport;
+  agentId: string;
+  surfaceId: string;
+  componentId: string;
+  /** `<surfaceKey>\n<data path>`: one list per field. */
+  fieldKey: string;
+}
+
+interface Entry extends PendingUpload {
+  target: UploadTarget;
+  file: PickedFile;
+  durationMs?: number;
+  kindOf: AttachmentKind;
+  /** The daemon's id once `begin` answered. */
+  id: string | null;
+  cancelled: boolean;
+}
+
+const CHUNK_TRIES = 3;
+const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+function failureOf(result: UploadRpcResult): Message {
+  return rpcRefusal(result, "attach.failed");
+}
+
+function thrown(error: unknown): Message {
+  return msg("attach.failedDetail", { detail: error instanceof Error ? error.message : String(error) });
+}
+
+export class UploadRegistry {
+  private readonly entries = new Map<string, Entry[]>();
+  private readonly finished = new Map<string, AttachmentRef[]>();
+  private readonly previews = new Map<string, string>();
+  private readonly listeners = new Set<() => void>();
+  private readonly snapshots = new Map<string, readonly PendingUpload[]>();
+  private version = 0;
+  private counter = 0;
+
+  subscribe(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  /** Changes on every change of any field; `useSyncExternalStore` compares it. */
+  getVersion(): number {
+    return this.version;
+  }
+
+  private changed(fieldKey: string): void {
+    this.version += 1;
+    this.snapshots.delete(fieldKey);
+    for (const listener of [...this.listeners]) listener();
+  }
+
+  /** The uploads of a field, the same array until one of them changes. */
+  uploadsOf(fieldKey: string): readonly PendingUpload[] {
+    let snapshot = this.snapshots.get(fieldKey);
+    if (!snapshot) {
+      snapshot = (this.entries.get(fieldKey) ?? []).map(({ localId, name, size, kind, previewUri, progress, state, error }) => ({ localId, name, size, kind, previewUri, progress, state, error }));
+      this.snapshots.set(fieldKey, snapshot);
+    }
+    return snapshot;
+  }
+
+  /** References whose upload ended and that the field has not written yet. */
+  hasFinished(fieldKey: string): boolean {
+    return (this.finished.get(fieldKey)?.length ?? 0) > 0;
+  }
+
+  /** Hands the field its finished references, once. */
+  take(fieldKey: string): AttachmentRef[] {
+    const refs = this.finished.get(fieldKey) ?? [];
+    this.finished.delete(fieldKey);
+    return refs;
+  }
+
+  previewOf(id: string): string | undefined {
+    return this.previews.get(id);
+  }
+
+  get previewMap(): ReadonlyMap<string, string> {
+    return this.previews;
+  }
+
+  /** Uploads `file` for the field; resolves when it ended (the reference is then waiting in `take`). */
+  start(target: UploadTarget, file: PickedFile, kind: AttachmentKind, durationMs?: number): Promise<void> {
+    this.counter += 1;
+    const entry: Entry = {
+      localId: `upload-${this.counter}`,
+      name: file.name,
+      size: file.size,
+      kind,
+      kindOf: kind,
+      previewUri: file.previewUri,
+      progress: 0,
+      state: "uploading",
+      error: null,
+      target,
+      file,
+      ...(durationMs !== undefined ? { durationMs } : {}),
+      id: null,
+      cancelled: false,
+    };
+    this.entries.set(target.fieldKey, [...(this.entries.get(target.fieldKey) ?? []), entry]);
+    this.changed(target.fieldKey);
+    return this.run(entry);
+  }
+
+  /** Starts a failed upload again. */
+  retry(fieldKey: string, localId: string): Promise<void> {
+    const entry = (this.entries.get(fieldKey) ?? []).find((candidate) => candidate.localId === localId);
+    if (!entry || entry.state !== "failed") return Promise.resolve();
+    entry.state = "uploading";
+    entry.progress = 0;
+    entry.error = null;
+    entry.cancelled = false;
+    this.changed(fieldKey);
+    return this.run(entry);
+  }
+
+  /** Removes an upload from the list; a running one stops and the daemon deletes what arrived. */
+  cancel(fieldKey: string, localId: string): void {
+    const list = this.entries.get(fieldKey) ?? [];
+    const entry = list.find((candidate) => candidate.localId === localId);
+    if (!entry) return;
+    entry.cancelled = true;
+    this.entries.set(fieldKey, list.filter((candidate) => candidate !== entry));
+    this.changed(fieldKey);
+    if (entry.id) this.forget(entry.target, entry.id);
+  }
+
+  /** Tells the daemon that the user removed an attachment (it deletes a file it never sent to the agent). */
+  forget(target: Pick<UploadTarget, "transport" | "agentId" | "surfaceId">, id: string): void {
+    this.previews.delete(id);
+    void target.transport.remove({ agentId: target.agentId, surfaceId: target.surfaceId, id }).catch(() => undefined);
+  }
+
+  private async run(entry: Entry): Promise<void> {
+    const { target, file } = entry;
+    const fail = (error: Message) => {
+      if (entry.cancelled) return;
+      entry.state = "failed";
+      entry.error = error;
+      this.changed(target.fieldKey);
+    };
+    try {
+      if (entry.id) {
+        // A retry starts over; the daemon drops what the first attempt sent.
+        this.forget(target, entry.id);
+        entry.id = null;
+      }
+      const begun = await target.transport.begin({
+        agentId: target.agentId,
+        surfaceId: target.surfaceId,
+        componentId: target.componentId,
+        name: file.name,
+        mimeType: file.mimeType,
+        size: file.size,
+        kind: entry.kindOf,
+        ...(entry.durationMs !== undefined ? { durationMs: Math.round(entry.durationMs) } : {}),
+      });
+      if (!begun.ok || !begun.id) return fail(failureOf(begun));
+      entry.id = begun.id;
+      const total = chunkCount(file.size, CHUNK_BYTES);
+      for (let index = 0; index < total; index += 1) {
+        if (entry.cancelled) return;
+        const { start, end } = chunkRange(index, file.size, CHUNK_BYTES);
+        const frame = encodeChunk(begun.id, index, await file.read(start, end));
+        let result: UploadRpcResult | null = null;
+        for (let attempt = 1; attempt <= CHUNK_TRIES && result === null; attempt += 1) {
+          try {
+            result = await target.transport.chunk(frame);
+          } catch (error) {
+            if (attempt === CHUNK_TRIES) throw error;
+            await wait(500 * attempt);
+          }
+        }
+        if (!result!.ok) return fail(failureOf(result!));
+        entry.progress = (index + 1) / total;
+        this.changed(target.fieldKey);
+      }
+      if (entry.cancelled) return;
+      const finished = await target.transport.finish({ agentId: target.agentId, surfaceId: target.surfaceId, id: begun.id });
+      if (!finished.ok || !finished.ref) return fail(failureOf(finished));
+      if (entry.cancelled) {
+        this.forget(target, begun.id);
+        return;
+      }
+      const ref = finished.ref as AttachmentRef;
+      if (file.previewUri) this.previews.set(ref.id, file.previewUri);
+      this.entries.set(target.fieldKey, (this.entries.get(target.fieldKey) ?? []).filter((candidate) => candidate !== entry));
+      this.finished.set(target.fieldKey, [...(this.finished.get(target.fieldKey) ?? []), ref]);
+      this.changed(target.fieldKey);
+    } catch (error) {
+      fail(thrown(error));
+    }
+  }
+}
+
+/** The one registry of this app session. */
+export const uploads = new UploadRegistry();
+
+/** For `useSyncExternalStore`: stable functions, so a field does not subscribe again on every render. */
+export const subscribeUploads = (listener: () => void): (() => void) => uploads.subscribe(listener);
+export const uploadsVersion = (): number => uploads.getVersion();

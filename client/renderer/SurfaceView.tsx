@@ -1,5 +1,6 @@
 /** Draws one surface row: the component tree plus status (saving, submitted, errors). */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useRpc } from "@getpaseo/plugin/client";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { ROOT_COMPONENT_ID } from "../../shared/a2ui/spec";
 import type { ComponentDef } from "../../shared/a2ui/types";
@@ -8,6 +9,7 @@ import { errorMessage } from "../../shared/eval/errors";
 import { FUNCTIONS } from "../../shared/functions/registry";
 import type { FunctionScope } from "../../shared/functions/types";
 import { isJsonObject } from "../../shared/model/json";
+import { attachmentBeginRpc, attachmentChunkRpc, attachmentFinishRpc, attachmentRemoveRpc } from "../../shared/protocol/rpc";
 import type { SurfaceRow } from "../../shared/protocol/timeline";
 import { formatTime } from "../components/datetime-text";
 import { msg, say, storedTranslate, type Message } from "../message";
@@ -19,6 +21,7 @@ import { otherTextMemory } from "../state/other-text-memory";
 import { withRowDefaults } from "../state/review";
 import { saveLabel } from "../state/save-policy";
 import { useFieldEditor } from "../state/useFieldEditor";
+import type { UploadTransport } from "../state/uploads";
 import { useSurfaceSession } from "../state/useSurfaceSession";
 import { RenderContext, type Layout, type RenderContextValue, type Theme } from "./context";
 import { FieldEditor } from "./FieldEditor";
@@ -53,6 +56,29 @@ function SavingStatus({ label, color }: { label: string; color: string }) {
   );
 }
 
+/**
+ * The upload requests of attachment fields. `useRpc` may hand a new function per render; the
+ * transport object stays the same and calls the latest ones, so an upload that outlives a
+ * render (or the row) keeps working.
+ */
+function useUploadTransport(): UploadTransport {
+  const begin = useRpc(attachmentBeginRpc);
+  const chunk = useRpc(attachmentChunkRpc);
+  const finish = useRpc(attachmentFinishRpc);
+  const remove = useRpc(attachmentRemoveRpc);
+  const latest = useRef({ begin, chunk, finish, remove });
+  latest.current = { begin, chunk, finish, remove };
+  return useMemo<UploadTransport>(
+    () => ({
+      begin: (input) => latest.current.begin(input),
+      chunk: (bytes) => latest.current.chunk(bytes),
+      finish: (input) => latest.current.finish(input),
+      remove: (input) => latest.current.remove(input),
+    }),
+    [],
+  );
+}
+
 export function SurfaceView({ agentId, row: rawRow, theme, layout }: { agentId: string; row: SurfaceRow; theme: Theme; layout: Layout }) {
   // The app's language, for everything the plugin words itself on this form.
   const t = useT();
@@ -60,6 +86,7 @@ export function SurfaceView({ agentId, row: rawRow, theme, layout }: { agentId: 
   // Rows written before change tracking existed lack its fields.
   const row = useMemo(() => withRowDefaults(rawRow), [rawRow]);
   const session = useSurfaceSession(agentId, row);
+  const uploadTransport = useUploadTransport();
   // Which conflicts show their choices next to their field; the panel lists the others' choices.
   const inlineConflicts = useMemo(createInlineConflictRegistry, []);
   const [localError, setLocalError] = useState<readonly Message[] | null>(null);
@@ -113,6 +140,9 @@ export function SurfaceView({ agentId, row: rawRow, theme, layout }: { agentId: 
     stored,
     functions: FUNCTIONS,
     surfaceKey,
+    agentId,
+    surfaceId: row.surfaceId,
+    uploadTransport,
     catalogId: row.catalogId,
     revision: row.revision,
     components,

@@ -9,6 +9,7 @@ import type { EditorTarget } from "../components/text-field-logic";
 import type { Translate } from "../message";
 import type { InlineConflictRegistry } from "../state/inline-conflicts";
 import type { MaskedBases, ReviewInfo } from "../state/review";
+import type { UploadTransport } from "../state/uploads";
 
 export type Theme = PluginTimelineItemProps["theme"];
 export type Layout = PluginTimelineItemProps["layout"];
@@ -30,6 +31,11 @@ export interface RenderContextValue {
    * shows it. Key of what a component keeps outside React (`../state/other-text-memory.ts`).
    */
   surfaceKey: string;
+  /** The agent and the surface id of the form (what the upload requests name). */
+  agentId: string;
+  surfaceId: string;
+  /** The upload requests of attachment fields (`../state/uploads.ts`); null where none can be sent. */
+  uploadTransport: UploadTransport | null;
   /** The default catalog of the surface (`createSurface.catalogId`); null when it named none. */
   catalogId: string | null;
   /** The row's revision: it increments on every agent update. */

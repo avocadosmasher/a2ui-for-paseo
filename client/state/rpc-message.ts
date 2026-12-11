@@ -17,6 +17,17 @@ const BY_REASON: Readonly<Record<string, MessageKey>> = {
   stale_conflict: "error.staleConflict",
   no_action: "error.noAction",
   schema: "error.schema",
+  no_field: "error.noField",
+  surface_full: "error.surfaceFull",
+  no_upload: "error.noUpload",
+};
+
+/** Attachment refusals: the sentence takes the daemon's `detail` (a file or field name, a size). */
+const WITH_DETAIL: Readonly<Record<string, MessageKey>> = {
+  attachment_missing: "error.attachmentMissing",
+  attachment_count: "error.attachmentCount",
+  attachment_size: "error.attachmentSize",
+  attachment_type: "error.attachmentType",
 };
 
 const BY_CODE: Readonly<Record<string, MessageKey>> = {
@@ -31,6 +42,7 @@ const BY_CODE: Readonly<Record<string, MessageKey>> = {
 export function refusalMessage(result: SurfaceRpcResult, fallback: MessageKey): Message {
   const detail = result.detail ?? "";
   if (result.reason === "bad_values") return msg("error.badValues", { detail });
+  if (result.reason !== undefined && Object.prototype.hasOwnProperty.call(WITH_DETAIL, result.reason)) return msg(WITH_DETAIL[result.reason]!, { detail });
   if (result.reason !== undefined && Object.prototype.hasOwnProperty.call(BY_REASON, result.reason)) return msg(BY_REASON[result.reason]!);
   if (result.code === "send_failed" && result.detail !== undefined) return msg("error.sendFailed", { detail });
   // A failed check: the message the agent wrote for it says more than a general sentence.

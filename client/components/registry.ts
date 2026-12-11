@@ -5,7 +5,8 @@
  * `PASEO_RENDERERS` and to `PASEO_COMPONENTS` in `shared/a2ui/catalogs.ts`. Types without an
  * entry render a visible placeholder.
  */
-import { DATE_RANGE_INPUT, OPEN_CHOICE_PICKER, PASEO_CATALOG_ID, QUESTION, STYLE_PREVIEW } from "../../shared/a2ui/catalogs";
+import { ATTACHMENT_INPUT, DATE_RANGE_INPUT, OPEN_CHOICE_PICKER, PASEO_CATALOG_ID, QUESTION, STYLE_PREVIEW, VOICE_INPUT } from "../../shared/a2ui/catalogs";
+import { AttachmentInputComponent } from "./AttachmentInput";
 import { BASIC_CATALOG_ID } from "../../shared/a2ui/spec";
 import { AudioPlayerComponent } from "./AudioPlayer";
 import { ButtonComponent } from "./Button";
@@ -32,6 +33,7 @@ import { TextFieldComponent } from "./TextField";
 import type { ComponentRenderer } from "./types";
 import { installUrlOpener } from "./url-opener";
 import { VideoComponent } from "./Video";
+import { VoiceInputComponent } from "./VoiceInput";
 
 // `openUrl` (shared function) opens links through the platform handler installed here.
 installUrlOpener();
@@ -58,7 +60,14 @@ const RENDERERS: Record<string, ComponentRenderer> = {
 };
 
 /** The mix-in catalog (`shared/a2ui/schemas/paseo_catalog.json`). */
-const PASEO_RENDERERS: Record<string, ComponentRenderer> = { [OPEN_CHOICE_PICKER]: OpenChoicePickerComponent, [QUESTION]: QuestionComponent, [STYLE_PREVIEW]: StylePreviewComponent, [DATE_RANGE_INPUT]: DateRangeInputComponent };
+const PASEO_RENDERERS: Record<string, ComponentRenderer> = {
+  [OPEN_CHOICE_PICKER]: OpenChoicePickerComponent,
+  [QUESTION]: QuestionComponent,
+  [STYLE_PREVIEW]: StylePreviewComponent,
+  [DATE_RANGE_INPUT]: DateRangeInputComponent,
+  [ATTACHMENT_INPUT]: AttachmentInputComponent,
+  [VOICE_INPUT]: VoiceInputComponent,
+};
 
 const RENDERERS_BY_CATALOG: Record<string, Record<string, ComponentRenderer>> = {
   [BASIC_CATALOG_ID]: RENDERERS,

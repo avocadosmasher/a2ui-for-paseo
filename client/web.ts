@@ -1,4 +1,6 @@
 import { Linking, Platform } from "react-native";
+import { IMAGE_MAX_SIDE, mimeOfName, scaledSize } from "../shared/attachments";
+import { MediaError, type AudioPlayback, type MediaCapabilities, type PickedFile, type VoiceRecorder } from "./media/types";
 
 // This plugin typechecks without the DOM library. Declare only what this module uses.
 declare const window: { open(url: string, target: string, features: string): unknown };
@@ -60,5 +62,187 @@ export function attachWebInput(node: unknown, handlers: { wheel?(event: WebWheel
   return () => {
     if (wheel) element.removeEventListener("wheel", wheel);
     if (keydown) element.removeEventListener("keydown", keydown);
+  };
+}
+
+// ---------------------------------------------------------------------------------------
+// Attachments (desktop app and browsers): file inputs, image downscaling, the microphone.
+// The DOM is untyped here on purpose (no DOM library); every entry point checks what it uses.
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Dom = any;
+const dom = (): Dom => globalThis as Dom;
+
+/** A browser `File` or `Blob` as a picked file: read in slices, never whole. */
+function blobFile(blob: Dom, name: string, mimeType: string, previewUri: string | null, extra: { width?: number; height?: number } = {}): PickedFile {
+  return {
+    name,
+    mimeType,
+    size: Number(blob.size) || 0,
+    ...extra,
+    previewUri,
+    read: async (start, end) => new Uint8Array(await blob.slice(start, end).arrayBuffer()),
+  };
+}
+
+/** What the browser offers for attachment fields. The camera only where a file input opens it (a touch device). */
+export function webCapabilities(): MediaCapabilities {
+  if (Platform.OS !== "web") return { gallery: false, camera: false, files: false, record: false, play: false };
+  const g = dom();
+  const files = typeof g.document?.createElement === "function" && typeof g.File === "function";
+  const touch = typeof g.matchMedia === "function" && g.matchMedia("(pointer: coarse)").matches === true;
+  const record = typeof g.navigator?.mediaDevices?.getUserMedia === "function" && typeof g.MediaRecorder === "function";
+  return { gallery: files, camera: files && touch, files, record, play: typeof g.Audio === "function" };
+}
+
+/**
+ * Opens the browser's file dialog (`<input type="file">`, `capture` to open the camera on a
+ * phone). Resolves with the chosen files, or null when the dialog was cancelled (browsers that
+ * report the cancel; elsewhere the promise stays open, which costs nothing).
+ */
+export function pickWebFiles(accept: string, options: { capture?: boolean; multiple?: boolean } = {}): Promise<PickedFile[] | null> {
+  const g = dom();
+  return new Promise((resolve) => {
+    const input = g.document.createElement("input");
+    input.type = "file";
+    input.accept = accept;
+    if (options.multiple) input.multiple = true;
+    if (options.capture) input.setAttribute("capture", "environment");
+    input.style.display = "none";
+    const done = (files: PickedFile[] | null) => {
+      input.remove();
+      resolve(files);
+    };
+    input.addEventListener("change", () => {
+      const list: Dom[] = Array.from(input.files ?? []);
+      done(list.map((file) => {
+        const mimeType = mimeOfName(file.name, file.type);
+        return blobFile(file, file.name || "file", mimeType, mimeType.startsWith("image/") ? g.URL.createObjectURL(file) : null);
+      }));
+    });
+    input.addEventListener("cancel", () => done(null));
+    g.document.body.appendChild(input);
+    input.click();
+  });
+}
+
+/** An image downscaled to `IMAGE_MAX_SIDE` on its long side as JPEG (a canvas); the file itself when it is small or cannot be decoded. */
+export async function downscaleWebImage(file: PickedFile): Promise<PickedFile> {
+  const g = dom();
+  if (Platform.OS !== "web" || typeof g.createImageBitmap !== "function" || !file.mimeType.startsWith("image/")) return file;
+  try {
+    const blob = new g.Blob([await file.read(0, file.size)], { type: file.mimeType });
+    const bitmap = await g.createImageBitmap(blob);
+    const target = scaledSize(bitmap.width, bitmap.height, IMAGE_MAX_SIDE);
+    if (!target.scaled) {
+      bitmap.close?.();
+      return { ...file, width: bitmap.width, height: bitmap.height };
+    }
+    const canvas = g.document.createElement("canvas");
+    canvas.width = target.width;
+    canvas.height = target.height;
+    canvas.getContext("2d").drawImage(bitmap, 0, 0, target.width, target.height);
+    bitmap.close?.();
+    const jpeg: Dom = await new Promise((done) => canvas.toBlob(done, "image/jpeg", 0.85));
+    if (!jpeg) return file;
+    const name = `${file.name.replace(/\.[A-Za-z0-9]{1,8}$/, "")}.jpg`;
+    return blobFile(jpeg, name, "image/jpeg", g.URL.createObjectURL(jpeg), { width: target.width, height: target.height });
+  } catch (error) {
+    console.warn("[a2ui-for-paseo] could not downscale the image; uploading it as it is:", error);
+    return file;
+  }
+}
+
+/** The first recording type this browser's `MediaRecorder` makes (Chrome and Electron: WebM/Opus; Safari: MP4/AAC). */
+function recordingType(g: Dom): string {
+  for (const type of ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg;codecs=opus"]) {
+    if (typeof g.MediaRecorder.isTypeSupported !== "function" || g.MediaRecorder.isTypeSupported(type)) return type;
+  }
+  return "";
+}
+
+/** The microphone through `getUserMedia` and `MediaRecorder`; null where the browser has neither. */
+export function createWebRecorder(): VoiceRecorder | null {
+  const g = dom();
+  if (Platform.OS !== "web" || typeof g.navigator?.mediaDevices?.getUserMedia !== "function" || typeof g.MediaRecorder !== "function") return null;
+  let stream: Dom = null;
+  let recorder: Dom = null;
+  let chunks: Dom[] = [];
+  let startedAt = 0;
+  const stopTracks = () => {
+    for (const track of stream?.getTracks?.() ?? []) track.stop();
+    stream = null;
+  };
+  return {
+    async permission() {
+      try {
+        stream = await g.navigator.mediaDevices.getUserMedia({ audio: true });
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    async start() {
+      stream ??= await g.navigator.mediaDevices.getUserMedia({ audio: true });
+      const type = recordingType(g);
+      recorder = type ? new g.MediaRecorder(stream, { mimeType: type }) : new g.MediaRecorder(stream);
+      chunks = [];
+      recorder.addEventListener("dataavailable", (event: Dom) => {
+        if (event.data && event.data.size > 0) chunks.push(event.data);
+      });
+      recorder.start(1000);
+      startedAt = Date.now();
+    },
+    elapsedMs() {
+      return recorder ? Date.now() - startedAt : 0;
+    },
+    async stop() {
+      const current = recorder;
+      if (!current) throw new MediaError("failed", "Nothing is being recorded.");
+      const durationMs = Date.now() - startedAt;
+      await new Promise<void>((done) => {
+        current.addEventListener("stop", () => done());
+        current.stop();
+      });
+      recorder = null;
+      stopTracks();
+      const mimeType = mimeOfName("", String(current.mimeType || "audio/webm"));
+      const blob = new g.Blob(chunks, { type: mimeType });
+      chunks = [];
+      if (!blob.size) throw new MediaError("empty", "Nothing was recorded.");
+      const extension = mimeType === "audio/mp4" ? "m4a" : mimeType === "audio/ogg" ? "ogg" : "webm";
+      const name = `voice-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.${extension}`;
+      return { ...blobFile(blob, name, mimeType, g.URL.createObjectURL(blob)), durationMs };
+    },
+    async cancel() {
+      try {
+        recorder?.stop();
+      } catch {
+        // Already stopped.
+      }
+      recorder = null;
+      chunks = [];
+      stopTracks();
+    },
+  };
+}
+
+/** Plays a recording made in this browser (an object URL). */
+export function createWebPlayer(uri: string): AudioPlayback | null {
+  const g = dom();
+  if (Platform.OS !== "web" || typeof g.Audio !== "function") return null;
+  const audio = new g.Audio(uri);
+  return {
+    play() {
+      if (audio.ended) audio.currentTime = 0;
+      void audio.play()?.catch?.(() => undefined);
+    },
+    pause() {
+      audio.pause();
+    },
+    release() {
+      audio.pause();
+      audio.src = "";
+    },
   };
 }

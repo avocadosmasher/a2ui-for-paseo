@@ -588,7 +588,15 @@ describe("which catalog a drawn component is looked up in", () => {
     // The registry imports React Native, which Node cannot load; read its tables from the source.
     expect(registrySource).toContain("[BASIC_CATALOG_ID]: RENDERERS,");
     expect(registrySource).toContain("[PASEO_CATALOG_ID]: PASEO_RENDERERS,");
-    expect(registrySource).toContain("const PASEO_RENDERERS: Record<string, ComponentRenderer> = { [OPEN_CHOICE_PICKER]: OpenChoicePickerComponent, [QUESTION]: QuestionComponent, [STYLE_PREVIEW]: StylePreviewComponent, [DATE_RANGE_INPUT]: DateRangeInputComponent };");
+    const table = /const PASEO_RENDERERS: Record<string, ComponentRenderer> = \{([^}]*)\};/.exec(registrySource)![1]!;
+    expect(table.split(",").map((entry) => entry.trim()).filter(Boolean)).toEqual([
+      "[OPEN_CHOICE_PICKER]: OpenChoicePickerComponent",
+      "[QUESTION]: QuestionComponent",
+      "[STYLE_PREVIEW]: StylePreviewComponent",
+      "[DATE_RANGE_INPUT]: DateRangeInputComponent",
+      "[ATTACHMENT_INPUT]: AttachmentInputComponent",
+      "[VOICE_INPUT]: VoiceInputComponent",
+    ]);
     expect(registrySource).toContain("dispatchTarget(component, surfaceCatalogId)");
     expect([...RENDERED_PASEO_COMPONENTS]).toEqual([...PASEO_COMPONENTS]);
     // The basic table does not list them: a basic-catalog lookup of the names finds nothing.
