@@ -5,7 +5,7 @@
   "title": "A2UI for Paseo Catalog",
   "description": "Components the A2UI for Paseo plugin draws in addition to the A2UI basic catalog. A mix-in catalog: surfaces keep the basic catalog as their default and name this one per component with @catalogId. A component of this catalog may hold components of either catalog.",
   "catalogId": "urn:a2ui-for-paseo:catalog:v1",
-  "instructions": "Use OpenChoicePicker for a choice that needs an \"other, type your own\" answer. Do not add a separate TextField for that answer: the component draws the text box itself. Use Question for a question that needs an explanation, instead of a Text before the input: the explanation goes in summary, longer background in details, the input in child. Use StylePreview to show a sample of a visual value (a size, a colour, an opacity) the user is choosing: bind its style values to the data path the input writes. Use DateRangeInput for a period (a trip, a leave) instead of two DateTimeInputs: bind start and end to two paths.",
+  "instructions": "Use OpenChoicePicker for a choice that needs an \"other, type your own\" answer. Do not add a separate TextField for that answer: the component draws the text box itself. Use Question for a question that needs an explanation, instead of a Text before the input: the explanation goes in summary, longer background in details, the input in child. Use StylePreview to show a sample of a visual value (a size, a colour, an opacity) the user is choosing: bind its style values to the data path the input writes. Use DateRangeInput for a period (a trip, a leave) instead of two DateTimeInputs: bind start and end to two paths. Use AttachmentInput to ask for photos or files and VoiceInput to ask for a spoken answer: the renderer stores the files and the data model holds references to them, never their contents.",
   "components": {
     "OpenChoicePicker": {
       "type": "object",
@@ -228,6 +228,91 @@
           "required": ["component", "start", "end"]
         }
       ]
+    },
+    "AttachmentInput": {
+      "type": "object",
+      "description": "Lets the user attach photos or files. The renderer stores each file and writes a reference to it into the bound array, never the file's contents: an object {id, name, mimeType, size, kind} with kind \"image\", \"file\" or \"audio\". The id is chosen by the renderer; a reference it did not store is not accepted when the form is submitted.",
+      "allOf": [
+        {
+          "$ref": "common_types.json#/$defs/Checkable"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "component": {
+              "const": "AttachmentInput"
+            },
+            "label": {
+              "$ref": "common_types.json#/$defs/DynamicString",
+              "description": "The label for the field."
+            },
+            "value": {
+              "$ref": "common_types.json#/$defs/DataBinding",
+              "description": "The path of an array that holds one reference per attached file, in the order attached. Initialize it with an empty array."
+            },
+            "accept": {
+              "type": "string",
+              "description": "What may be attached: \"image\" (photos, from the gallery or the camera) or \"file\" (any file).",
+              "enum": ["image", "file"],
+              "default": "file"
+            },
+            "maxCount": {
+              "type": "integer",
+              "description": "The most files the field holds.",
+              "minimum": 1,
+              "maximum": 10,
+              "default": 5
+            },
+            "maxSizeMB": {
+              "type": "number",
+              "description": "The largest file that may be attached, in megabytes (1 MB = 1048576 bytes).",
+              "exclusiveMinimum": 0,
+              "maximum": 25,
+              "default": 10
+            },
+            "weight": {
+              "$ref": "#/$defs/Weight"
+            }
+          },
+          "required": ["component", "value"]
+        }
+      ]
+    },
+    "VoiceInput": {
+      "type": "object",
+      "description": "Lets the user record a spoken answer. The renderer stores the recording and writes one reference to it to the bound path, never the audio itself: an object {id, name, mimeType, size, kind: \"audio\", durationMs}. Recording again replaces it; removing it leaves null.",
+      "allOf": [
+        {
+          "$ref": "common_types.json#/$defs/Checkable"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "component": {
+              "const": "VoiceInput"
+            },
+            "label": {
+              "$ref": "common_types.json#/$defs/DynamicString",
+              "description": "The label for the field."
+            },
+            "value": {
+              "$ref": "common_types.json#/$defs/DataBinding",
+              "description": "The path that holds the reference to the recording, or null while there is none. Initialize it with null."
+            },
+            "maxSeconds": {
+              "type": "integer",
+              "description": "The longest recording, in seconds; recording stops there.",
+              "minimum": 5,
+              "maximum": 600,
+              "default": 120
+            },
+            "weight": {
+              "$ref": "#/$defs/Weight"
+            }
+          },
+          "required": ["component", "value"]
+        }
+      ]
     }
   },
   "$defs": {
@@ -244,6 +329,12 @@
         },
         {
           "$ref": "#/components/DateRangeInput"
+        },
+        {
+          "$ref": "#/components/AttachmentInput"
+        },
+        {
+          "$ref": "#/components/VoiceInput"
         }
       ],
       "discriminator": {

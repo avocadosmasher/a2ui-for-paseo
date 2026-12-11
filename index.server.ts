@@ -1,5 +1,18 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
-import { acknowledgeRpc, resolveConflictRpc, saveDraftRpc, seenRpc, submitRpc, unlockRpc } from "./shared/protocol/rpc";
+import {
+  acknowledgeRpc,
+  attachmentBeginRpc,
+  attachmentChunkRpc,
+  attachmentFinishRpc,
+  attachmentRemoveRpc,
+  resolveConflictRpc,
+  saveDraftRpc,
+  seenRpc,
+  submitRpc,
+  unlockRpc,
+} from "./shared/protocol/rpc";
+import { beginAttachment, chunkAttachment, finishAttachment, removeAttachment } from "./server/attachments/rpc";
+import { AttachmentStore, SWEEP_INTERVAL_MS, dataRoot } from "./server/attachments/store";
 import { registerHooks } from "./server/hooks";
 import { registerPromptSettings } from "./server/settings";
 import { saveDraft } from "./server/surfaces/drafts";
@@ -17,14 +30,26 @@ export default function contribute(server: PluginServerContext) {
   // Paseo serves a settings document only if the server registers it.
   server.registerSettings(timePickerSettings);
   const tools = { json: createRenderTool(store, "json"), express: createRenderTool(store, "express") };
-  registerHooks(server, store, tools, settings.source);
+  // Files of AttachmentInput and VoiceInput: on this machine only, under the plugin's data folder.
+  const files = new AttachmentStore(dataRoot());
+  const sweep = () => {
+    files.sweep().catch((error) => console.error("[a2ui-for-paseo] could not clean up attachments:", error));
+  };
+  sweep();
+  const sweeper = setInterval(sweep, SWEEP_INTERVAL_MS);
+  registerHooks(server, store, tools, settings.source, files);
   server.handle(saveDraftRpc, (input, { paseo }) => saveDraft(store, paseo, input));
-  server.handle(submitRpc, (input, { paseo }) => submitSurface(store, paseo, input));
+  server.handle(submitRpc, (input, { paseo }) => submitSurface(store, paseo, input, files));
   server.handle(unlockRpc, (input, { paseo }) => unlockSurface(store, paseo, input));
   server.handle(seenRpc, (input, { paseo }) => markSeen(store, paseo, input));
   server.handle(acknowledgeRpc, (input, { paseo }) => acknowledgeChanges(store, paseo, input));
   server.handle(resolveConflictRpc, (input, { paseo }) => resolveFieldConflict(store, paseo, input));
+  server.handle(attachmentBeginRpc, (input, { paseo }) => beginAttachment(store, files, paseo, input));
+  server.handle(attachmentChunkRpc, (input) => chunkAttachment(files, input));
+  server.handle(attachmentFinishRpc, (input) => finishAttachment(files, input));
+  server.handle(attachmentRemoveRpc, (input) => removeAttachment(files, input));
   return () => {
+    clearInterval(sweeper);
     settings.dispose();
   };
 }

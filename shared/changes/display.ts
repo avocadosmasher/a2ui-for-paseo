@@ -8,6 +8,7 @@
  * component), so both sides must agree: keep this module free of platform code.
  */
 import { inputProperties } from "../a2ui/catalogs";
+import { attachmentText } from "../attachments";
 import { getPathOf, isDataBinding } from "../a2ui/dynamic";
 import { evaluateSafe, evaluateString } from "../eval/evaluate";
 import type { ComponentDef } from "../a2ui/types";
@@ -45,7 +46,7 @@ export function isMasked(def: ComponentDef, propPath: string): boolean {
 /**
  * Text for an evaluated value. Markdown markers are removed (a styling change is not a
  * value change). A list that selects from the component's `options` reads as the option
- * labels, as the user sees them.
+ * labels, as the user sees them; attachment references read as their file names.
  *
  * This is the canonical text: the same on the daemon and on every device, in every app
  * language ("Yes" / "No" for a boolean). It is what change tracking compares and hashes,
@@ -56,6 +57,9 @@ export function formatDisplayValue(def: ComponentDef, propPath: string, value: u
   if (typeof value === "boolean") return value ? "Yes" : "No";
   if (typeof value === "number") return String(value);
   if (typeof value === "string") return normalizeText(stripMarkdown(value));
+  // The references of an AttachmentInput or VoiceInput read as the file names (`voice.m4a (0:42)`).
+  const attached = attachmentText(value);
+  if (attached !== null) return attached;
   if (Array.isArray(value)) {
     const options = propPath === "value" && Array.isArray(def.options) ? def.options : [];
     return value

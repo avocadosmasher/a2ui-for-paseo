@@ -26,7 +26,9 @@ import { normalizePointer } from "../../shared/model/pointer";
 import type { submitRpc, SurfaceRpcResult, unlockRpc } from "../../shared/protocol/rpc";
 import type { SubmissionSnapshot } from "../../shared/protocol/timeline";
 import { CHECKS_KEY } from "../../shared/a2ui/spec";
-import { buildSubmitPrompt } from "../prompt/submit-prompt";
+import { prepareAttachments } from "../attachments/fields";
+import type { AttachmentStore } from "../attachments/store";
+import { IMAGES_NOT_ATTACHED, buildSubmitPrompt } from "../prompt/submit-prompt";
 import { RENDERER_TO_AGENT_ID, validatorFor } from "../validation/schemas";
 import { passwordsAtSubmit, planSeen, planUserEdits } from "./changes";
 import { commitUserChange, lockedResult, notFoundResult } from "./drafts";
@@ -73,6 +75,8 @@ export async function submitSurface(
   store: SurfaceStore,
   paseo: PaseoApi,
   input: RpcInput<typeof submitRpc>,
+  /** Where the files of attachment fields are stored; a form with attachments is refused without it. */
+  files?: AttachmentStore,
 ): Promise<SurfaceRpcResult> {
   return store.run(paseo, input.agentId, async (agent) => {
     const stored = agent.surfaces.get(input.surfaceId);
@@ -163,14 +167,20 @@ export async function submitSurface(
     // in the readable list, not only the obscured one; and where it is, so it is set back
     // before the agent's next update (`clearAtUpdate`).
     const passwords = passwordsAtSubmit(record);
-    const { lines: summaryLines, openChoice } = summarizeAnswers(record.state, FUNCTIONS, passwords.hidden, passwords.model);
+    // Every attachment must be one the daemon stored for this form; the answer names the saved
+    // files by their absolute paths, and images go with it as image blocks.
+    const attached = await prepareAttachments(record.state, FUNCTIONS, input.agentId, files);
+    if (!attached.ok) return refuse(attached.result);
+    const { lines: summaryLines, openChoice, attachments } = summarizeAnswers(record.state, FUNCTIONS, passwords.hidden, passwords.model, attached.prepared.resolve);
     const prompt =
       buildSubmitPrompt({
         action,
         summaryLines,
         dataModel: record.state.sendDataModel ? record.state.dataModel : null,
         typedChoices: openChoice,
+        attachments,
       }) + acknowledgedChangesSection(record);
+    const { images, ids: attachmentIds } = attached.prepared;
 
     const submitted: SurfaceRecord = {
       // A password the user sends becomes the form's data; its path stays read as hidden.
@@ -196,7 +206,17 @@ export async function submitSurface(
     const refused = await commitUserChange(paseo, stored, submitted);
     if (refused) return refused;
     try {
-      await paseo.agents.ref(input.agentId).send(prompt, { activeTurnBehavior: "queue" });
+      const agentRef = paseo.agents.ref(input.agentId);
+      if (images.length === 0) await agentRef.send(prompt, { activeTurnBehavior: "queue" });
+      else {
+        try {
+          await agentRef.send(prompt, { activeTurnBehavior: "queue", images });
+        } catch (error) {
+          // A host that refuses the image blocks still gets the answer: the paths are in it.
+          console.error("[a2ui-for-paseo] sending the answer with images failed; sending it without them:", error);
+          await agentRef.send(`${prompt}\n\n${IMAGES_NOT_ATTACHED}`, { activeTurnBehavior: "queue" });
+        }
+      }
     } catch (error) {
       console.error("[a2ui-for-paseo] sending the answer failed:", error);
       // Back to the form with the user's edits, as it was before the lock.
@@ -204,6 +224,11 @@ export async function submitSurface(
         console.error("[a2ui-for-paseo] could not reopen the form after a failed send:", failure);
       });
       return { ok: false, code: "send_failed", detail: errorMessage(error), error: `Could not send the answer to the agent: ${errorMessage(error)}` };
+    }
+    if (attachmentIds.length > 0 && files) {
+      await files.markSubmitted(input.agentId, record.state.surfaceId, attachmentIds).catch((error) => {
+        console.error("[a2ui-for-paseo] could not record the submitted attachments:", error);
+      });
     }
     console.log(`[a2ui-for-paseo] agent ${input.agentId}: submitted ${record.state.surfaceId} r${record.revision} (${event.name}); answer queued to the agent`);
     return { ok: true, revision: record.revision };

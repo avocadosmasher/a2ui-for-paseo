@@ -367,6 +367,7 @@ describe("a form without a Question", () => {
         "- Anything else?: Ship it",
       ],
       openChoice: false,
+      attachments: false,
     });
   });
 

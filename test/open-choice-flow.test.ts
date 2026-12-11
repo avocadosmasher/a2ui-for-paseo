@@ -388,11 +388,11 @@ describe("the answer summary", () => {
       {},
     );
     expect(own.issues).toEqual([]);
-    expect(summarizeAnswers(own.result!.surfaces.own!, FUNCTIONS)).toEqual({ lines: ['- Pick: Other (typed by the user): "mine"'], openChoice: true });
+    expect(summarizeAnswers(own.result!.surfaces.own!, FUNCTIONS)).toEqual({ lines: ['- Pick: Other (typed by the user): "mine"'], openChoice: true, attachments: false });
     // A picker that is defined but not drawn (nothing refers to it any more) does not count.
     const state = stateOf({ release: [], extras: [] }) as unknown as { components: Record<string, Record<string, unknown>> };
     const undrawn = { ...state, components: { ...state.components, root: { id: "root", component: "Column", children: ["send"] } } };
-    expect(summarizeAnswers(undrawn as never, FUNCTIONS)).toEqual({ lines: [], openChoice: false });
+    expect(summarizeAnswers(undrawn as never, FUNCTIONS)).toEqual({ lines: [], openChoice: false, attachments: false });
   });
 });
 

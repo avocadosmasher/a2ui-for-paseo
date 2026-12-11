@@ -93,7 +93,7 @@ describe("rejection hints", () => {
   });
 
   it('"@catalogId" on createSurface or updateComponents: put it on each mix-in component, fix first', () => {
-    const fix = `Put "@catalogId":"${PASEO_CATALOG_ID}" on each OpenChoicePicker, Question, StylePreview and DateRangeInput component instead`;
+    const fix = `Put "@catalogId":"${PASEO_CATALOG_ID}" on each OpenChoicePicker, Question, StylePreview, DateRangeInput, AttachmentInput and VoiceInput component instead`;
     expect(issuesOf(create(components(), { catalogId: BASIC_CATALOG_ID, ...tag }))).toEqual([
       `/messages/0/createSurface: ${fix}, not on createSurface; createSurface keeps "catalogId":"${BASIC_CATALOG_ID}".`,
     ]);
@@ -114,6 +114,6 @@ describe("rejection hints", () => {
     delete untaggedQuestion["@catalogId"];
     const issues = issuesOf(create([...components().slice(0, 1), untaggedQuestion, ...components().slice(2)], { catalogId: PASEO_CATALOG_ID, ...tag }));
     expect(issues[0]).toMatch(/^\/messages\/0\/createSurface: Put "@catalogId"/);
-    expect(issues[1]).toMatch(/^\/messages\/0\/createSurface\/catalogId: Use "catalogId":"[^"]+" here and put "@catalogId":"[^"]+" on each OpenChoicePicker, Question, StylePreview and DateRangeInput component instead\. /);
+    expect(issues[1]).toMatch(/^\/messages\/0\/createSurface\/catalogId: Use "catalogId":"[^"]+" here and put "@catalogId":"[^"]+" on each OpenChoicePicker, Question, StylePreview, DateRangeInput, AttachmentInput and VoiceInput component instead\. /);
   });
 });

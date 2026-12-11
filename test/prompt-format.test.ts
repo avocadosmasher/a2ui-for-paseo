@@ -5,7 +5,9 @@ import { PARENT_AGENT_LABEL, registerHooks, startedByAgent } from "../server/hoo
 import { ANSWER_LEGEND, buildSubmitPrompt, STALE_VALUES_INSTRUCTION } from "../server/prompt/submit-prompt";
 import { REOPEN_RULE, RENDER_TOOL_NAME } from "../server/prompt/tool-description";
 import {
+  ATTACHMENT_RULE,
   DATE_RANGE_RULE,
+  VOICE_RULE,
   EXPRESS_EXAMPLE,
   JSON_EXAMPLE,
   MIX_IN_CATALOG_RULE,
@@ -304,10 +306,15 @@ describe("prompt texts", () => {
     // characters in JSON, 128 of them the fragment that carries the catalog id, and 235 in
     // Express, +336 and +236 with the line break); the catalog line names it too
     // ("Question and StylePreview" -> "Question, StylePreview and DateRangeInput",
-    // 197 -> 213): +352 and +236, 6243 and 5572 characters now.
-    expect(json.length).toBe(6243);
-    expect(express.length).toBe(5572);
-    expect(MIX_IN_CATALOG_RULE.length).toBe(213);
+    // 197 -> 213): +352 and +236, 6243 and 5572 characters then.
+    // Raised by the rules for AttachmentInput and VoiceInput, the fifth and sixth components
+    // (325 and 273 characters in JSON, each with a fragment that carries the catalog id; 222
+    // and 177 in Express; +1 each for the line break); the catalog line names both
+    // ("StylePreview and DateRangeInput" -> "StylePreview, DateRangeInput, AttachmentInput and
+    // VoiceInput", 213 -> 242): +629 and +401, 6872 and 5973 characters now.
+    expect(json.length).toBe(6872);
+    expect(express.length).toBe(5973);
+    expect(MIX_IN_CATALOG_RULE.length).toBe(242);
     expect(OPEN_CHOICE_RULE.json.length).toBe(194);
     expect(OPEN_CHOICE_RULE.express.length).toBe(199);
     expect(QUESTION_RULE.json.length).toBe(332);
@@ -319,8 +326,8 @@ describe("prompt texts", () => {
     expect(json).toContain(`\n${MIX_IN_CATALOG_RULE}\n${OPEN_CHOICE_RULE.json}\n${QUESTION_RULE.json}\n${STYLE_PREVIEW_RULE.json}\n${DATE_RANGE_RULE.json}\n`);
     expect(express).toContain(`\n${OPEN_CHOICE_RULE.express}\n${QUESTION_RULE.express}\n${STYLE_PREVIEW_RULE.express}\n${DATE_RANGE_RULE.express}\n`);
     // Without these rules each text is what it was before the plugin's catalog existed.
-    expect(json.replace(`${MIX_IN_CATALOG_RULE}\n`, "").replace(`${OPEN_CHOICE_RULE.json}\n`, "").replace(`${QUESTION_RULE.json}\n`, "").replace(`${STYLE_PREVIEW_RULE.json}\n`, "").replace(`${DATE_RANGE_RULE.json}\n`, "").length).toBe(4727);
-    expect(express.replace(`${OPEN_CHOICE_RULE.express}\n`, "").replace(`${QUESTION_RULE.express}\n`, "").replace(`${STYLE_PREVIEW_RULE.express}\n`, "").replace(`${DATE_RANGE_RULE.express}\n`, "").length).toBe(4433);
+    expect(json.replace(`${MIX_IN_CATALOG_RULE}\n`, "").replace(`${OPEN_CHOICE_RULE.json}\n`, "").replace(`${QUESTION_RULE.json}\n`, "").replace(`${STYLE_PREVIEW_RULE.json}\n`, "").replace(`${DATE_RANGE_RULE.json}\n`, "").replace(`${ATTACHMENT_RULE.json}\n`, "").replace(`${VOICE_RULE.json}\n`, "").length).toBe(4727);
+    expect(express.replace(`${OPEN_CHOICE_RULE.express}\n`, "").replace(`${QUESTION_RULE.express}\n`, "").replace(`${STYLE_PREVIEW_RULE.express}\n`, "").replace(`${DATE_RANGE_RULE.express}\n`, "").replace(`${ATTACHMENT_RULE.express}\n`, "").replace(`${VOICE_RULE.express}\n`, "").length).toBe(4433);
     expect(json).toContain(REOPEN_RULE);
     expect(express).toContain(REOPEN_RULE);
     // The hint names the tool: 498 and 500 characters (JSON, Express) as a2ui_review_render,
@@ -408,7 +415,7 @@ describe("prompt texts", () => {
     // JSON has to name the catalog on the component (the surface default is the basic one),
     // also in an update, on both components; Express finds the catalog by the component's name.
     expect(renderToolDescription("json")).toContain(
-      `- Tag every OpenChoicePicker, Question, StylePreview and DateRangeInput, in updates too: {"id":"q","component":"Question","@catalogId":"${PASEO_CATALOG_ID}",...}; createSurface keeps the basic catalogId.\n`,
+      `- Tag every OpenChoicePicker, Question, StylePreview, DateRangeInput, AttachmentInput and VoiceInput, in updates too: {"id":"q","component":"Question","@catalogId":"${PASEO_CATALOG_ID}",...}; createSurface keeps the basic catalogId.\n`,
     );
     expect(renderToolDescription("json")).toContain("ChoicePicker's properties plus otherLabel,");
     expect(renderToolDescription("express")).not.toContain(PASEO_CATALOG_ID);

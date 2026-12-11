@@ -13,7 +13,7 @@
  * the message. Callers must have checked the nesting depth first (`guards.ts`).
  */
 import type { ErrorObject } from "ajv";
-import { DATE_RANGE_INPUT, OPEN_CHOICE_PICKER, QUESTION, STYLE_PREVIEW } from "../../shared/a2ui/catalogs";
+import { ATTACHMENT_INPUT, DATE_RANGE_INPUT, OPEN_CHOICE_PICKER, QUESTION, STYLE_PREVIEW, VOICE_INPUT } from "../../shared/a2ui/catalogs";
 import { parseDay } from "../../shared/date-range";
 import { isIdentifier } from "../../shared/a2ui/identifier";
 import { BASIC_FUNCTIONS, CALL_KEY, CHECKS_KEY, COMPONENT_CATALOG_KEY, INDEX_FUNCTION, PATH_KEY } from "../../shared/a2ui/spec";
@@ -654,6 +654,35 @@ function dateRangeHint(type: string, key: string): string | null {
   return `unknown property ${quote(key)}: ${DATE_RANGE_HINTS[key]!}`;
 }
 
+/** Names agents reach for on an AttachmentInput or a VoiceInput, and what they take instead. */
+const ATTACHMENT_HINTS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  [ATTACHMENT_INPUT]: {
+    multiple: 'use "maxCount" for how many files the field holds',
+    maxFiles: 'did you mean "maxCount"?',
+    max: 'did you mean "maxCount"?',
+    maxSize: 'did you mean "maxSizeMB" (megabytes)?',
+    maxBytes: 'use "maxSizeMB" (megabytes)',
+    maxSizeMb: 'did you mean "maxSizeMB"?',
+    mimeTypes: 'use "accept": "image" or "file"',
+    fileTypes: 'use "accept": "image" or "file"',
+    types: 'use "accept": "image" or "file"',
+    files: 'did you mean "value"? Bind it to an array, e.g. {"@path": "/files"}',
+  },
+  [VOICE_INPUT]: {
+    maxDuration: 'did you mean "maxSeconds"?',
+    duration: 'did you mean "maxSeconds"?',
+    maxLength: 'did you mean "maxSeconds"?',
+    transcript: "a VoiceInput gives the agent the saved recording's path and length; there is no transcript property",
+  },
+};
+
+/** An unknown property on an AttachmentInput or a VoiceInput that has a known meaning: what to write. `null` otherwise. */
+function attachmentHint(type: string, key: string): string | null {
+  const hints = Object.prototype.hasOwnProperty.call(ATTACHMENT_HINTS, type) ? ATTACHMENT_HINTS[type]! : null;
+  if (!hints || !Object.prototype.hasOwnProperty.call(hints, key)) return null;
+  return `unknown property ${quote(key)}: ${hints[key]!}`;
+}
+
 /** A component whose type is declared in `home` but resolves to `target`: what to change. */
 function wrongCatalogIssue(component: Record<string, unknown>, type: string, target: CatalogEntry, home: CatalogEntry, context: CatalogContext, path: string): Issue {
   const tagged = typeof component[COMPONENT_CATALOG_KEY] === "string";
@@ -716,7 +745,7 @@ export function explainComponent(component: unknown, path: string, context: Cata
     const unknownKey = issue.path === path ? /^unknown property "(@?checks)"$/.exec(issue.message)?.[1] : undefined;
     const checks = unknownKey ? checksHint(type, unknownKey, checkable) : null;
     const anyUnknown = issue.path === path ? /^unknown property "(.+)"$/.exec(issue.message)?.[1] : undefined;
-    const style = anyUnknown !== undefined && !checks && !anyUnknown.startsWith("@") ? (stylePreviewHint(type, anyUnknown, definition) ?? dateRangeHint(type, anyUnknown)) : null;
+    const style = anyUnknown !== undefined && !checks && !anyUnknown.startsWith("@") ? (stylePreviewHint(type, anyUnknown, definition) ?? dateRangeHint(type, anyUnknown) ?? attachmentHint(type, anyUnknown)) : null;
     if (misplaced) issues.push({ path, message: OTHER_LABEL_HINT });
     else if (badTag) issues.push({ path: issue.path, message: `must be the string ${quote(PASEO_CATALOG.id)}, got ${describe(tag)}` });
     else if (checks) issues.push({ path, message: checks });

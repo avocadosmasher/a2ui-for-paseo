@@ -67,6 +67,20 @@ export const RESULT_REASONS = [
   "bad_values",
   /** `invalid`: the built answer does not match the A2UI schema. */
   "schema",
+  /** `invalid` submit: an attachment of the form is not stored on the daemon (any more); `detail` names it. */
+  "attachment_missing",
+  /** `invalid` submit: a field holds more files than its `maxCount`. */
+  "attachment_count",
+  /** `invalid` submit or upload: a file is larger than its field allows. */
+  "attachment_size",
+  /** `invalid` submit or upload: a file of a type the field does not take (an image field and not an image). */
+  "attachment_type",
+  /** `invalid` upload: the component named is no AttachmentInput or VoiceInput of this form. */
+  "no_field",
+  /** `too_large` upload: the form holds as many attached bytes as it may. */
+  "surface_full",
+  /** `not_found` upload: the upload is not running (finished, removed, or the daemon restarted). */
+  "no_upload",
 ] as const;
 
 const resultSchema = z.object({
@@ -145,4 +159,67 @@ export const resolveConflictRpc = defineRpc({
     theirsHash: z.string(),
   }),
   output: resultSchema,
+});
+
+/** An attachment reference (`shared/attachments.ts`) as the daemon hands it back after an upload. */
+export const attachmentRefSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  mimeType: z.string(),
+  size: z.number().int().nonnegative(),
+  kind: z.enum(["image", "file", "audio"]),
+  durationMs: z.number().int().nonnegative().optional(),
+});
+
+const uploadResultSchema = resultSchema.extend({
+  /** `attachment.begin`: the attachment's id, which every chunk names. */
+  id: z.string().optional(),
+  /** `attachment.chunk`: bytes received so far. */
+  received: z.number().optional(),
+  /** `attachment.finish`: the reference to write into the field's value. */
+  ref: attachmentRefSchema.optional(),
+});
+export type UploadRpcResult = z.infer<typeof uploadResultSchema>;
+
+/**
+ * Starts the upload of one file for one `AttachmentInput` or `VoiceInput` of an open form.
+ * The daemon checks the field's limits (type, size) and the form's total and gives the id.
+ * The bytes follow in `attachment.chunk`, then `attachment.finish`.
+ */
+export const attachmentBeginRpc = defineRpc({
+  name: "attachment.begin",
+  input: z.object({
+    ...surfaceRef,
+    componentId: z.string().min(1),
+    name: z.string().max(255),
+    mimeType: z.string().max(127),
+    size: z.number().int().nonnegative(),
+    kind: z.enum(["image", "file", "audio"]),
+    durationMs: z.number().int().nonnegative().optional(),
+  }),
+  output: uploadResultSchema,
+});
+
+/**
+ * One chunk of an upload: the whole input is binary (a plugin RPC carries bytes only as its
+ * top-level value), framed by `encodeChunk` with the upload's id and the chunk's index.
+ */
+export const attachmentChunkRpc = defineRpc({
+  name: "attachment.chunk",
+  input: z.instanceof(Uint8Array),
+  output: uploadResultSchema,
+});
+
+/** Completes an upload whose bytes all arrived; answers with the reference. */
+export const attachmentFinishRpc = defineRpc({
+  name: "attachment.finish",
+  input: z.object({ ...surfaceRef, id: z.string().min(1) }),
+  output: uploadResultSchema,
+});
+
+/** The user removed an attachment (or stopped its upload): the daemon deletes a file it never sent to the agent. */
+export const attachmentRemoveRpc = defineRpc({
+  name: "attachment.remove",
+  input: z.object({ ...surfaceRef, id: z.string().min(1) }),
+  output: uploadResultSchema,
 });

@@ -2,8 +2,8 @@
  * The catalogs this renderer supports and how a component finds its catalog.
  *
  * Two catalogs: the A2UI v1.0 basic catalog and the plugin's own mix-in catalog
- * (`./schemas/paseo_catalog.json`), which adds four components, `OpenChoicePicker`,
- * `Question`, `StylePreview` and `DateRangeInput`. Forms keep the basic catalog as their surface default and name the mix-in per
+ * (`./schemas/paseo_catalog.json`), which adds six components, `OpenChoicePicker`,
+ * `Question`, `StylePreview`, `DateRangeInput`, `AttachmentInput` and `VoiceInput`. Forms keep the basic catalog as their surface default and name the mix-in per
  * component with `@catalogId` (spec: "Mixable catalogs and component resolution logic").
  * Component ids are per surface, not per catalog, so a `Question` or a `StylePreview` holds a component of
  * either catalog.
@@ -27,15 +27,21 @@ export const STYLE_PREVIEW = "StylePreview";
 /** A period of whole days picked on one calendar; writes its first and last day to two paths. */
 export const DATE_RANGE_INPUT = "DateRangeInput";
 
+/** Photos or files the user attaches; the bound array holds references to files the daemon stored (`shared/attachments.ts`). */
+export const ATTACHMENT_INPUT = "AttachmentInput";
+
+/** A spoken answer the user records; the bound path holds one reference to the stored recording. */
+export const VOICE_INPUT = "VoiceInput";
+
 /** The components of the mix-in catalog. */
-export const PASEO_COMPONENTS = [OPEN_CHOICE_PICKER, QUESTION, STYLE_PREVIEW, DATE_RANGE_INPUT] as const;
+export const PASEO_COMPONENTS = [OPEN_CHOICE_PICKER, QUESTION, STYLE_PREVIEW, DATE_RANGE_INPUT, ATTACHMENT_INPUT, VOICE_INPUT] as const;
 
 /**
  * The inputs of both catalogs: the components that write what the user enters to the data
  * paths their input properties are bound to (`inputProperties`). A test derives this list
  * from the catalog schemas.
  */
-export const INPUT_COMPONENTS: readonly string[] = ["CheckBox", "ChoicePicker", "DateTimeInput", "OpenChoicePicker", "Slider", "TextField", DATE_RANGE_INPUT];
+export const INPUT_COMPONENTS: readonly string[] = ["CheckBox", "ChoicePicker", "DateTimeInput", "OpenChoicePicker", "Slider", "TextField", DATE_RANGE_INPUT, ATTACHMENT_INPUT, VOICE_INPUT];
 
 /** Inputs that do not write to `value`: `DateRangeInput` writes its first day to `start` and its last to `end`. */
 const OWN_INPUT_PROPERTIES: Readonly<Record<string, readonly string[]>> = {
@@ -68,7 +74,7 @@ export function isSupportedCatalog(catalogId: unknown): catalogId is string {
 
 /**
  * Child-reference properties of the mix-in components, as `CHILD_REFERENCE_PROPERTIES` in
- * `./spec.ts` lists them for the basic catalog. `OpenChoicePicker` and `DateRangeInput` have no children; `Question`
+ * `./spec.ts` lists them for the basic catalog. `OpenChoicePicker`, `DateRangeInput`, `AttachmentInput` and `VoiceInput` have no children; `Question`
  * and `StylePreview` have one, `child` (a `ComponentId`, like the basic `Card`'s).
  */
 export const PASEO_CHILD_REFERENCE_PROPERTIES: Readonly<Record<string, { single?: readonly string[]; list?: readonly string[]; tabs?: true }>> = {
@@ -76,6 +82,8 @@ export const PASEO_CHILD_REFERENCE_PROPERTIES: Readonly<Record<string, { single?
   [QUESTION]: { single: ["child"] },
   [STYLE_PREVIEW]: { single: ["child"] },
   [DATE_RANGE_INPUT]: {},
+  [ATTACHMENT_INPUT]: {},
+  [VOICE_INPUT]: {},
 };
 
 /** The catalog that declares a component of this name, or null. */
@@ -115,4 +123,14 @@ export function isStylePreview(component: { readonly [key: string]: unknown }, s
 /** Whether `component` is the mix-in's `DateRangeInput`: by its name and by its resolved catalog. */
 export function isDateRangeInput(component: { readonly [key: string]: unknown }, surfaceCatalogId: string | null | undefined): boolean {
   return component.component === DATE_RANGE_INPUT && resolveCatalogId(component, surfaceCatalogId) === PASEO_CATALOG_ID;
+}
+
+/** Whether `component` is the mix-in's `AttachmentInput`: by its name and by its resolved catalog. */
+export function isAttachmentInput(component: { readonly [key: string]: unknown }, surfaceCatalogId: string | null | undefined): boolean {
+  return component.component === ATTACHMENT_INPUT && resolveCatalogId(component, surfaceCatalogId) === PASEO_CATALOG_ID;
+}
+
+/** Whether `component` is the mix-in's `VoiceInput`: by its name and by its resolved catalog. */
+export function isVoiceInput(component: { readonly [key: string]: unknown }, surfaceCatalogId: string | null | undefined): boolean {
+  return component.component === VOICE_INPUT && resolveCatalogId(component, surfaceCatalogId) === PASEO_CATALOG_ID;
 }

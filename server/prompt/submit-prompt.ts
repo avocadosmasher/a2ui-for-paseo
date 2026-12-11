@@ -25,6 +25,16 @@ export const ANSWER_LEGEND =
 export const TYPED_CHOICE_LEGEND =
   'A choice marked "(typed by the user)" is the user\'s own answer, quoted exactly as typed, given in place of an option (or next to the options of a multiple choice); the JSON holds that text where an option id would be.';
 
+/**
+ * Added to the legend only for a form that draws an `AttachmentInput` or a `VoiceInput`, so
+ * the prompt of every other form stays exactly as it was.
+ */
+export const ATTACHMENT_LEGEND =
+  'An attached file is listed with its name as given (quoted), type, size and the absolute path where it is saved on this machine; open it from there. "image N" marks a file that is also attached to this message as its N-th image. A voice recording gives its length and the path of the audio file.';
+
+/** Appended when the host refused the image blocks and the answer went without them. */
+export const IMAGES_NOT_ATTACHED = "(The images could not be attached to this message; open them from the paths above.)";
+
 export function buildSubmitPrompt(input: {
   action: ActionMessage;
   summaryLines: string[];
@@ -32,6 +42,8 @@ export function buildSubmitPrompt(input: {
   dataModel: JsonValue | null;
   /** The form draws an `OpenChoicePicker`: explain how its typed answers are marked. */
   typedChoices?: boolean;
+  /** The form draws an `AttachmentInput` or a `VoiceInput`: explain how its files are listed. */
+  attachments?: boolean;
 }): string {
   const { action } = input;
   const headline =
@@ -41,7 +53,7 @@ export function buildSubmitPrompt(input: {
     "",
     STALE_VALUES_INSTRUCTION,
     "",
-    input.typedChoices ? `${ANSWER_LEGEND} ${TYPED_CHOICE_LEGEND}` : ANSWER_LEGEND,
+    [ANSWER_LEGEND, ...(input.typedChoices ? [TYPED_CHOICE_LEGEND] : []), ...(input.attachments ? [ATTACHMENT_LEGEND] : [])].join(" "),
     "",
     "Answers:",
     ...(input.summaryLines.length ? input.summaryLines : ["(no input fields)"]),

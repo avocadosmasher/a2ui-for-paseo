@@ -349,6 +349,11 @@ const MIXED_VALID: Record<string, string> = {
   "a date range with every argument": 'surface("s")\n$/from = ""\n$/to = ""\nroot = DateRangeInput("Trip", $/from, $/to, "2026-12-11", "2027-06-30", 2, 14, weight=1, ?required($/to, "Pick the dates"))',
   "a date range with named arguments only": 'surface("s")\nroot = DateRangeInput(end=$/to, start=$/from, maxDays=14)',
   "a date range in a question": 'surface("s")\nroot = Question("When do you travel?", DateRangeInput(_, $/from, $/to, min=$/today), summary="Both days included")',
+  "attachments with every argument": 'surface("s")\n$/pics = []\nroot = AttachmentInput("Screenshots", $/pics, "image", 3, 2.5, weight=1, ?required("Attach one"))',
+  "attachments with named arguments only": 'surface("s")\nroot = AttachmentInput(value=$/files, maxCount=2)',
+  "a voice note with every argument": 'surface("s")\n$/memo = null\nroot = VoiceInput("Voice note", $/memo, 60, weight=1, ?required("Record one"))',
+  "a literal value on a voice note (the compiler takes it; validation refuses it)": 'surface("s")\nroot = VoiceInput("Voice", "memo.m4a")',
+  "a voice note in a question": 'surface("s")\nroot = Question("What changed?", VoiceInput(_, $/memo), summary="Say it in a minute")',
 };
 
 const MIXED_INVALID: Record<string, string> = {
@@ -371,6 +376,8 @@ const MIXED_INVALID: Record<string, string> = {
   "a date range without its end": 'surface("s")\nroot = DateRangeInput("Trip", $/from)',
   "unknown property on a date range": 'surface("s")\nroot = DateRangeInput("Trip", $/from, $/to, value=$/x)',
   "too many arguments on a date range": 'surface("s")\nroot = DateRangeInput("Trip", $/from, $/to, "2026-12-11", "2027-06-30", 2, 14, 1, "one too many")',
+  "attachments without a value": 'surface("s")\nroot = AttachmentInput("Files")',
+  "a bad accept on attachments": 'surface("s")\nroot = AttachmentInput("Files", $/files, "video")',
 };
 
 describe("vendored Express compiler: two catalogs, same behaviour as @a2ui/agent", () => {
@@ -399,7 +406,7 @@ describe("vendored Express compiler: two catalogs, same behaviour as @a2ui/agent
     expect(ours.id).toBe("urn:a2ui-for-paseo:catalog:v1");
     expect(ours.protocolVersion).toBe(officialMixIn.protocolVersion);
     expect([...ours.components.keys()]).toEqual([...officialMixIn.components.keys()]);
-    expect([...ours.components.keys()]).toEqual(["OpenChoicePicker", "Question", "StylePreview", "DateRangeInput"]);
+    expect([...ours.components.keys()]).toEqual(["OpenChoicePicker", "Question", "StylePreview", "DateRangeInput", "AttachmentInput", "VoiceInput"]);
     // A catalog without functions: its `anyFunction` union admits nothing and lists nothing.
     expect([...ours.functions.keys()]).toEqual([...officialMixIn.functions.keys()]);
     expect(ours.functions.size).toBe(0);
@@ -644,7 +651,9 @@ describe("vendored Express compiler: what a production install and the server bu
     expect(graph.files.has(VENDORED)).toBe(true);
     const provided = ["@getpaseo/plugin", "@getpaseo/plugin/server", "zod"];
     const installed = Object.keys(manifest.dependencies);
-    const foreign = [...graph.packages].filter((name) => !provided.includes(name) && !installed.some((dependency) => name === dependency || name.startsWith(`${dependency}/`)));
+    // The plugin's server runs in Node: its built-in modules (`node:` only; the attachment store) are there.
+    const builtIn = (name: string) => name.startsWith("node:");
+    const foreign = [...graph.packages].filter((name) => !builtIn(name) && !provided.includes(name) && !installed.some((dependency) => name === dependency || name.startsWith(`${dependency}/`)));
     expect(foreign).toEqual([]);
     expect([...graph.files].filter((file) => file.startsWith("../client/"))).toEqual([]);
   });

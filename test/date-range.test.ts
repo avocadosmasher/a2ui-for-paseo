@@ -264,7 +264,7 @@ describe("the tool description with DateRangeInput", () => {
       for (const name of ["start", "end", "min", "max", "minDays", "maxDays"]) expect(DATE_RANGE_RULE[format], name).toContain(name);
     }
     expect(DATE_RANGE_RULE.express).not.toContain(PASEO_CATALOG_ID);
-    expect(MIX_IN_CATALOG_RULE).toContain("OpenChoicePicker, Question, StylePreview and DateRangeInput");
+    expect(MIX_IN_CATALOG_RULE).toContain("OpenChoicePicker, Question, StylePreview, DateRangeInput, AttachmentInput and VoiceInput");
     // The positional order is the catalog's property order, which the official compiler uses.
     expect(DATE_RANGE_RULE.express).toContain("DateRangeInput(label?, start, end, min?, max?, minDays?, maxDays?)");
     expect(DATE_RANGE_RULE.json).toContain("DateRangeInput (label, start*, end*, min, max, minDays, maxDays, @checks)");

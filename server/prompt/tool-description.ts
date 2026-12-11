@@ -7,7 +7,7 @@
  * the texts leave out belong in the rejections (`validation/explain.ts`), which cost nothing
  * until something fails.
  */
-import { DATE_RANGE_INPUT, OPEN_CHOICE_PICKER, PASEO_CATALOG_ID, QUESTION, STYLE_PREVIEW } from "../../shared/a2ui/catalogs";
+import { ATTACHMENT_INPUT, DATE_RANGE_INPUT, OPEN_CHOICE_PICKER, PASEO_CATALOG_ID, QUESTION, STYLE_PREVIEW, VOICE_INPUT } from "../../shared/a2ui/catalogs";
 import { BASIC_CATALOG_ID, INDEX_FUNCTION } from "../../shared/a2ui/spec";
 import { FUNCTIONS } from "../../shared/functions/registry";
 import { RENDERED_COMPONENTS } from "../../shared/protocol/capabilities";
@@ -124,7 +124,7 @@ export const OPEN_CHOICE_RULE: Record<PromptFormat, string> = {
  * first calls, 8 of 10 for one model) or as `@catalogId` on `createSurface`, and one model
  * tagged OpenChoicePicker but not Question.
  */
-export const MIX_IN_CATALOG_RULE = `- Tag every ${OPEN_CHOICE_PICKER}, ${QUESTION}, ${STYLE_PREVIEW} and ${DATE_RANGE_INPUT}, in updates too: {"id":"q","component":"${QUESTION}","@catalogId":"${PASEO_CATALOG_ID}",...}; createSurface keeps the basic catalogId.`;
+export const MIX_IN_CATALOG_RULE = `- Tag every ${OPEN_CHOICE_PICKER}, ${QUESTION}, ${STYLE_PREVIEW}, ${DATE_RANGE_INPUT}, ${ATTACHMENT_INPUT} and ${VOICE_INPUT}, in updates too: {"id":"q","component":"${QUESTION}","@catalogId":"${PASEO_CATALOG_ID}",...}; createSurface keeps the basic catalogId.`;
 
 /**
  * The second component of the plugin's catalog, taught as a rule with its properties: when to
@@ -172,6 +172,29 @@ export const DATE_RANGE_RULE: Record<PromptFormat, string> = {
   express: `- For a period (trip, leave) use one ${DATE_RANGE_INPUT}(label?, start, end, min?, max?, minDays?, maxDays?), not two DateTimeInputs; start and end bind two paths holding "YYYY-MM-DD": trip = ${DATE_RANGE_INPUT}("Trip", $/from, $/to, maxDays=14)`,
 };
 
+/**
+ * The fifth component of the plugin's catalog, taught as a rule with its properties: when to
+ * use it (photos or files, instead of asking the user to paste a path), that `value` binds an
+ * array that starts empty (it holds references the renderer writes, never file contents), and
+ * what the answer gives (the saved paths). One fragment with `accept` and `maxCount`. Limits
+ * and the hints for other spellings are left to the rejections (`validation/explain.ts`).
+ * Express lists the positional order the official compiler uses (a test compares it). The
+ * catalog id is said in `MIX_IN_CATALOG_RULE` (JSON only).
+ */
+export const ATTACHMENT_RULE: Record<PromptFormat, string> = {
+  json: `- For photos or files use ${ATTACHMENT_INPUT} (label, value*, accept=image|file, maxCount, maxSizeMB, @checks), value bound to an array, initially []; the answer gives the saved paths: {"id":"pics","component":"${ATTACHMENT_INPUT}","@catalogId":"${PASEO_CATALOG_ID}","value":{"@path":"/pics"},"accept":"image","maxCount":3}`,
+  express: `- For photos or files use ${ATTACHMENT_INPUT}(label?, value, accept?=image|file, maxCount?, maxSizeMB?), value an array, initially []; the answer gives the saved paths: pics = ${ATTACHMENT_INPUT}("Screenshots", $/pics, "image", 3)`,
+};
+
+/**
+ * The sixth component, taught the same way: a spoken answer, `value` bound to a path that
+ * starts null, and what the answer gives (the recording's path and length; no transcript).
+ */
+export const VOICE_RULE: Record<PromptFormat, string> = {
+  json: `- For a spoken answer use ${VOICE_INPUT} (label, value*, maxSeconds, @checks), value bound to a path, initially null; the answer gives the recording's path and length: {"id":"memo","component":"${VOICE_INPUT}","@catalogId":"${PASEO_CATALOG_ID}","value":{"@path":"/memo"}}`,
+  express: `- For a spoken answer use ${VOICE_INPUT}(label?, value, maxSeconds?), value initially null; the answer gives the recording's path and length: memo = ${VOICE_INPUT}("Voice note", $/memo)`,
+};
+
 /** Form-writing rules, the same in both formats but for one: they decide how readable the answer is. */
 function formRules(format: PromptFormat): string {
   return [
@@ -184,6 +207,8 @@ function formRules(format: PromptFormat): string {
     QUESTION_RULE[format],
     STYLE_PREVIEW_RULE[format],
     DATE_RANGE_RULE[format],
+    ATTACHMENT_RULE[format],
+    VOICE_RULE[format],
     '- An unchecked CheckBox is read as "excluded"; use a ChoicePicker when "undecided" must be possible.',
     // Without a variant a TextField is "shortText": a one-line value, with Return ending the edit.
     '- TextField variant: "longText" for notes and comments, "shortText" for one-line values.',

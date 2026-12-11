@@ -1,5 +1,6 @@
 /** Lifecycle hooks: attach the tool to interactive agents and settle rows when turns end. */
 import type { AgentToolDefinition, PluginServerContext } from "@getpaseo/plugin/server";
+import type { AttachmentStore } from "./attachments/store";
 import type { PromptFormat } from "./formats/input";
 import { systemPromptHint } from "./prompt/tool-description";
 import type { PromptSettingsSource } from "./settings";
@@ -37,6 +38,8 @@ export function registerHooks(
   store: SurfaceStore,
   tools: Record<PromptFormat, AgentToolDefinition>,
   promptSettings: PromptSettingsSource,
+  /** The files of attachment fields: an archived agent's go with it. */
+  attachments?: AttachmentStore,
 ): void {
   server.addHook("agent.open.before", async ({ request }) => {
     if (request.background || request.purpose !== "interactive") return undefined;
@@ -74,5 +77,6 @@ export function registerHooks(
 
   server.addHook("agent.archive.after", async ({ agent }) => {
     store.forget(agent.id);
+    await attachments?.removeAgent(agent.id).catch((error) => console.error(`[a2ui-for-paseo] could not remove the attachments of agent ${agent.id}:`, error));
   });
 }

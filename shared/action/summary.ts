@@ -2,14 +2,15 @@
  * A readable list of what the user entered, in display order. Used in the prompt sent to
  * the agent on submit, next to the spec action JSON.
  */
-import { inputProperties, isDateRangeInput, isOpenChoicePicker, isQuestion } from "../a2ui/catalogs";
+import { inputProperties, isAttachmentInput, isDateRangeInput, isOpenChoicePicker, isQuestion, isVoiceInput } from "../a2ui/catalogs";
+import { formatBytes, formatDuration, readAttachmentList, readAttachmentRef, type AttachmentRef } from "../attachments";
 import { parseDay, spanDays } from "../date-range";
 import { getPathOf, isDataBinding } from "../a2ui/dynamic";
 import { pathsOverlap, readPaths } from "../eval/reads";
 import { deleteAt, resolvePath } from "../model/pointer";
 import { normalizeText } from "../changes/display";
 import { isJsonObject, type JsonValue } from "../model/json";
-import { evaluateBoolean, evaluateString, evaluateStringList } from "../eval/evaluate";
+import { evaluateBoolean, evaluateSafe, evaluateString, evaluateStringList } from "../eval/evaluate";
 import type { FunctionRegistry } from "../functions/types";
 import type { SurfaceState } from "../surface/state";
 import { MAX_RENDERED_NODES } from "../surface/limits";
@@ -92,11 +93,55 @@ function dateRangeAnswer(node: VisitedNode, name: string): string {
 }
 
 /**
+ * What the daemon knows about a stored attachment when it words the answer: the absolute path
+ * of the saved file, and the number of the image when the file also goes with the answer as
+ * an image (1 for the first image of the message). Null: the daemon has no such file.
+ */
+export interface AttachmentFacts {
+  path: string;
+  image?: number;
+  /** The daemon's own facts of the file (name, type, size, length); the answer is worded from them. */
+  stored?: AttachmentRef;
+}
+export type AttachmentResolver = (ref: AttachmentRef) => AttachmentFacts | null;
+
+/**
+ * One attached file: its name quoted as a JSON string (a name is the device's text and could
+ * hold anything), type, size, the image number, then where the daemon saved it.
+ */
+function fileLine(given: AttachmentRef, facts: AttachmentFacts | null | undefined): string {
+  const ref = facts?.stored ?? given;
+  const length = ref.durationMs !== undefined ? `${formatDuration(ref.durationMs)} ` : "";
+  const image = facts?.image !== undefined ? `; image ${facts.image}` : "";
+  const where = facts === undefined ? "" : facts === null ? ": (not stored on the daemon)" : `: ${facts.path}`;
+  return `${length}${quoteTyped(ref.name)} (${ref.mimeType}, ${formatBytes(ref.size)}${image})${where}`;
+}
+
+/**
+ * The answer of an `AttachmentInput`: how many files, then one line per file under it. Entries
+ * of the array that are not references are not files and are left out (a submit with such an
+ * entry is refused before the answer is worded).
+ */
+function attachmentAnswer(node: VisitedNode, name: string, resolve: AttachmentResolver | undefined): string[] {
+  const refs = readAttachmentList(evaluateSafe(node.component.value, node.scope).value);
+  if (refs.length === 0) return [`${name}: (none attached)`];
+  return [`${name}: ${refs.length} ${refs.length === 1 ? "file" : "files"}`, ...refs.map((ref) => `- ${fileLine(ref, resolve?.(ref))}`)];
+}
+
+/** The answer of a `VoiceInput`: the recording's length and file, or that there is none; a transcript, when there is one, under it. */
+function voiceAnswer(node: VisitedNode, name: string, resolve: AttachmentResolver | undefined): string[] {
+  const ref = readAttachmentRef(evaluateSafe(node.component.value, node.scope).value);
+  if (!ref) return [`${name}: (no recording)`];
+  const line = `${name}: voice recording ${fileLine(ref, resolve?.(ref))}`;
+  return ref.transcript !== undefined ? [line, `transcript: ${quoteTyped(ref.transcript)}`] : [line];
+}
+
+/**
  * The lines of one input: its entry, then the lines of a multi-line answer if any. `question`
  * is the title of the `Question` the input sits in (empty outside one): it names an input that
  * has no label of its own.
  */
-function inputLines(node: VisitedNode, openChoice: boolean, question: string, hidden = false, dateRange = false): string[] {
+function inputLines(node: VisitedNode, openChoice: boolean, question: string, hidden = false, dateRange = false, attachment?: { voice: boolean; resolve?: AttachmentResolver }): string[] {
   const { component, scope } = node;
   const label = component.label !== undefined ? stripMarkdown(evaluateString(component.label, scope).value) : "";
   const name = label || question || component.id;
@@ -104,6 +149,7 @@ function inputLines(node: VisitedNode, openChoice: boolean, question: string, hi
   if (hidden) return [`${name}: (hidden)`];
   if (openChoice) return [openChoiceAnswer(node, name)];
   if (dateRange) return [dateRangeAnswer(node, name)];
+  if (attachment) return attachment.voice ? voiceAnswer(node, name, attachment.resolve) : attachmentAnswer(node, name, attachment.resolve);
   switch (component.component) {
     case "CheckBox":
       return [`${evaluateBoolean(component.value, scope).value ? "[x]" : "[ ]"} ${name}`];
@@ -149,6 +195,8 @@ export interface AnswerSummary {
   lines: string[];
   /** The form draws an `OpenChoicePicker`: its lines may carry `TYPED_MARK`, which the submit prompt then explains. */
   openChoice: boolean;
+  /** The form draws an `AttachmentInput` or a `VoiceInput`: the submit prompt explains its lines. */
+  attachments: boolean;
 }
 
 export function summarizeInputs(state: SurfaceState, functions: FunctionRegistry): string[] {
@@ -188,7 +236,13 @@ function boundPathOf(node: VisitedNode): string | null {
  * - an input whose value expression reads such a path (a binding or any call) is "(hidden)".
  * A form without either reads exactly as it always did.
  */
-export function summarizeAnswers(state: SurfaceState, functions: FunctionRegistry, hiddenPaths: readonly string[] = [], maskedModel?: JsonValue): AnswerSummary {
+export function summarizeAnswers(
+  state: SurfaceState,
+  functions: FunctionRegistry,
+  hiddenPaths: readonly string[] = [],
+  maskedModel?: JsonValue,
+  resolveAttachment?: AttachmentResolver,
+): AnswerSummary {
   const hidden = [...hiddenPaths];
   walkRendered(state, functions, (node) => {
     if (node.component.component !== "TextField" || node.component.variant !== "obscured") return;
@@ -212,6 +266,7 @@ export function summarizeAnswers(state: SurfaceState, functions: FunctionRegistr
   // an input without a label.
   const questions: { depth: number; title: string }[] = [];
   let openChoice = false;
+  let attachments = false;
   nodes.forEach((node, index) => {
     while (itemDepths.length && node.depth <= itemDepths[itemDepths.length - 1]!) itemDepths.pop();
     while (questions.length && node.depth <= questions[questions.length - 1]!.depth) questions.pop();
@@ -228,10 +283,13 @@ export function summarizeAnswers(state: SurfaceState, functions: FunctionRegistr
     // The mix-in component is told by the catalog it resolves to, not by its name alone.
     const open = isOpenChoicePicker(node.component, state.catalogId);
     const dateRange = isDateRangeInput(node.component, state.catalogId);
+    const voice = isVoiceInput(node.component, state.catalogId);
+    const attachment = voice || isAttachmentInput(node.component, state.catalogId) ? { voice, resolve: resolveAttachment } : undefined;
     if (open) openChoice = true;
-    if (open || dateRange || INPUT_TYPES.has(node.component.component)) {
+    if (attachment) attachments = true;
+    if (open || dateRange || attachment || INPUT_TYPES.has(node.component.component)) {
       const indent = `${"  ".repeat(itemDepths.length)}${itemDepths.length ? "  " : ""}`;
-      const [entry, ...block] = inputLines(node, open, questions.length ? questions[questions.length - 1]!.title : "", reads(node), dateRange);
+      const [entry, ...block] = inputLines(node, open, questions.length ? questions[questions.length - 1]!.title : "", reads(node), dateRange, attachment);
       lines.push(`${indent}- ${entry}`);
       // The lines of a multi-line answer sit under their entry.
       for (const line of block) lines.push(`${indent}    ${line}`);
@@ -241,5 +299,5 @@ export function summarizeAnswers(state: SurfaceState, functions: FunctionRegistr
   if (outcome.truncated) {
     lines.push(`- (not listed: the form expands to more than ${MAX_RENDERED_NODES} components; inputs beyond that are neither drawn nor summarised)`);
   }
-  return { lines, openChoice };
+  return { lines, openChoice, attachments };
 }
