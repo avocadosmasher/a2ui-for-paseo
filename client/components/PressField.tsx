@@ -1,6 +1,6 @@
 /** What an inline text field is on a phone: a press target that looks like the field and opens
- * the form's editor (`../renderer/FieldEditor.tsx`: the docked input, or the full-screen page
- * for a `longText`). It never takes the keyboard itself.
+ * the form's editor (`../renderer/FieldEditor.tsx`: the docked input, whose expand icon
+ * leads to the full-screen page). It never takes the keyboard itself.
  *
  * When the keyboard opens on a phone, Paseo moves the whole conversation up by the keyboard's
  * height without resizing or scrolling the list, and a plugin cannot scroll it: an inline input

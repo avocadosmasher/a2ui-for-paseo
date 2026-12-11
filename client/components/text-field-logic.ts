@@ -53,6 +53,8 @@ export const TEXT_LINE_HEIGHT = 21;
 /** Vertical padding of a growing field, top and bottom each. */
 export const TEXT_PADDING_VERTICAL = 10;
 const BORDER = 1;
+/** The smallest height of an input that is touched (the 44 pt line of a field). */
+const MIN_INPUT_TOUCH = 44;
 
 /**
  * Lines a field shows before it scrolls inside itself. Fewer on a phone: with the keyboard
@@ -155,26 +157,52 @@ export function inlineFieldMode(platform: string): "type" | "press" {
 /**
  * The container of one editor session.
  * - `dialog`: the web, whatever the field (the host's dialog, opened by an expand button only).
- * - `page`: the phone's full-screen page, for a `longText` and for any field opened with its
- *   expand button (`large`).
- * - `dock`: the phone's docked input, a one-line input on a card right above the keyboard, for a
- *   press on a `shortText`, `number` or `obscured` field or on the free-text row of an
- *   `OpenChoicePicker` (`other`).
+ * - `page`: the phone's full-screen page, only for a field opened with its expand button
+ *   (`large`); a docked card's own expand icon switches to it in the same window.
+ * - `dock`: the phone's docked input, a card right above the keyboard, for a press on any field:
+ *   one line for a `shortText`, `number` or `obscured` field and for the free-text row of an
+ *   `OpenChoicePicker` (`other`), a growing input up to a cap for a `longText` (`dockMultiline`).
  */
-export function editorContainerFor(platform: string, variant: TextVariant, options: { other?: boolean; large?: boolean } = {}): "dialog" | "page" | "dock" {
+export function editorContainerFor(platform: string, _variant: TextVariant, options: { other?: boolean; large?: boolean } = {}): "dialog" | "page" | "dock" {
   if (editorContainer(platform) === "dialog") return "dialog";
   if (options.large === true) return "page";
-  if (variant === "longText" && options.other !== true) return "page";
   return "dock";
 }
 
 /**
- * Whether the docked input offers to switch to the full-screen page: for the one-line texts that
- * have an expand button next to the field (`shortText`, the free-text row). A number has no use
- * for a large editor, and a password cannot be hidden in a multi-line input.
+ * Whether the docked input offers to switch to the full-screen page: for the texts that have an
+ * expand button next to the field (`shortText`, `longText`, the free-text row). A number has no
+ * use for a large editor, and a password cannot be hidden in a multi-line input.
  */
 export function dockExpandable(variant: TextVariant, other: boolean): boolean {
-  return other || variant === "shortText";
+  return other || variant === "shortText" || variant === "longText";
+}
+
+/** The docked input of a `longText` is multi-line: Return is a line break there, "Done" is the button. */
+export function dockMultiline(variant: TextVariant): boolean {
+  return variant === "longText";
+}
+
+/** The docked card's height besides its input: the title row, the card's bottom padding and one line of footer. */
+export const DOCK_CHROME_HEIGHT = 84;
+/** Most lines the docked `longText` input shows before it scrolls inside itself. */
+export const DOCK_MAX_LINES = 6;
+/** The docked input shows at least this many lines of room when the space above the keyboard is small. */
+export const DOCK_MIN_MAX_LINES = 2;
+
+/**
+ * Height limits of the docked `longText` input: it grows from one line (a touch target) up to
+ * `DOCK_MAX_LINES`, fewer where the card would cover more than half of the visible area above the
+ * keyboard (window height minus keyboard), and never fewer than `DOCK_MIN_MAX_LINES`. No keyboard
+ * reported (a hardware keyboard): the whole window counts as the area.
+ */
+export function dockInputBounds(windowHeight: number, keyboardHeight: number): { min: number; max: number } {
+  const min = MIN_INPUT_TOUCH;
+  const above = windowHeight > 0 ? windowHeight - (keyboardHeight > 0 ? keyboardHeight : 0) : Number.POSITIVE_INFINITY;
+  const room = above / 2 - DOCK_CHROME_HEIGHT;
+  const fit = Number.isFinite(room) ? Math.floor((room - 2 * TEXT_PADDING_VERTICAL - 2 * BORDER) / TEXT_LINE_HEIGHT) : DOCK_MAX_LINES;
+  const lines = Math.min(DOCK_MAX_LINES, Math.max(DOCK_MIN_MAX_LINES, fit));
+  return { min, max: Math.max(min, heightForLines(lines)) };
 }
 
 /** Keyboard and input props of a field's one-line input, as the inline field had them. */

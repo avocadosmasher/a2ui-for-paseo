@@ -8,12 +8,13 @@
  *   opens the full text in a scrolling panel laid over the page, so the input never shrinks. The multiline input is the only scroller and scrolls itself natively. The
  *   host's `Modal` is a bottom sheet on a phone whose content drag moves the sheet, and the SDK
  *   gives a plugin no way to stop that (see "Gestures in the phone sheet" in ARCHITECTURE.md).
- * - iOS and Android, one-line fields (`EditorDock`): on a phone no inline field takes the
- *   keyboard (the phone input rule, `inlineFieldMode`); pressing a `shortText`, `number` or
- *   `obscured` field or the free-text row opens a transparent native `Modal` over the dimmed
- *   chat with a card right above the keyboard: the name, a one-line input with the field's
- *   keyboard and "Done", the check messages and counter. Its expand icon draws the page in the
- *   same window. `editorContainerFor` decides; the container is kept until the editor closes.
+ * - iOS and Android, a press on a field (`EditorDock`): on a phone no inline field takes the
+ *   keyboard (the phone input rule, `inlineFieldMode`); pressing a `shortText`, `longText`,
+ *   `number` or `obscured` field or the free-text row opens a transparent native `Modal` over
+ *   the dimmed chat with a card right above the keyboard: the name, an input with the field's
+ *   keyboard and "Done" (one line; a `longText` grows from one line up to a cap and then
+ *   scrolls itself, and Return is a line break), the check messages and counter. Its expand
+ *   icon draws the page in the same window. `editorContainerFor` decides; the container is kept until the editor closes.
  * - Web (the desktop app, browsers): Paseo's `Modal` dialog, whose input scrolls itself.
  * All draw the same `EditorBody` on the same session; only the container differs.
  *
@@ -81,6 +82,8 @@ import { FieldFooter, SafeIcon } from "../components/shared";
 import {
   counterOf,
   dockExpandable,
+  dockInputBounds,
+  dockMultiline,
   EDITOR_MIN_INPUT_HEIGHT,
   editorContainer,
   editorContainerFor,
@@ -243,6 +246,7 @@ function EditorBody({
   const { theme, layout, t, stored, surfaceKey, setValue, showAllErrors, touchedPaths, review, unsavedPaths, resolveConflict, reviewBusy, locked } = useRenderContext();
   const dimensions = useWindowDimensions();
   const bounds = editorInputBounds(dimensions.height, useKeyboardHeight());
+  const phoneKeyboard = usePhoneKeyboardHeight();
 
   const failures = useMemo(() => (field ? shownChecks(field.def, field.scope) : []), [field]);
   const variant = sessionVariant(session);
@@ -277,8 +281,14 @@ function EditorBody({
   const box = { borderRadius: 8, borderWidth: 1, borderColor: theme.colors.border };
   const text = { color: theme.colors.foreground, fontSize: EDITOR_FONT, lineHeight: EDITOR_LINE_HEIGHT };
   // On the page the keyboard is kept clear by the page itself, so the input only fills it.
+  // In the dock the input is one line (a `longText` grows from one line up to a cap that keeps
+  // the card to about half of the room above the keyboard, then scrolls inside itself).
+  const multiline = !dock || dockMultiline(variant);
+  const dockBounds = dockInputBounds(dimensions.height, phoneKeyboard);
   const size = dock
-    ? { flex: 1, minHeight: MIN_TOUCH }
+    ? multiline
+      ? { flex: 1, minHeight: dockBounds.min, maxHeight: dockBounds.max }
+      : { flex: 1, minHeight: MIN_TOUCH }
     : page
       ? { flex: 1, minHeight: EDITOR_MIN_INPUT_HEIGHT }
       : { flex: 1, minHeight: bounds.min, maxHeight: bounds.max ?? undefined };
@@ -411,7 +421,7 @@ function EditorBody({
       {view.editable ? (
         // The input scrolls its own text, on the page and in the dialog alike. In the dock it is
         // one line with "Done" beside it (`DockRow`; elsewhere that adds no view).
-        <DockRow dock={dock} done={<DoneButton editable onPress={done} alignSelf="center" />}>
+        <DockRow dock={dock} bottom={multiline} done={<DoneButton editable onPress={done} alignSelf="center" />}>
         <TextInput
           key={mounted.key}
           ref={inputRef}
@@ -420,13 +430,14 @@ function EditorBody({
           placeholder={placeholder}
           placeholderTextColor={theme.colors.foregroundMuted}
           accessibilityLabel={fullName}
-          multiline={!dock}
+          multiline={multiline}
           {...(session.singleLine ? SINGLE_LINE_INPUT : null)}
           autoFocus
           autoCapitalize="sentences"
-          // The dock: the field's own keyboard (numbers, a hidden password), and Return is "Done".
-          {...(dock ? { ...editorKeyboard(variant), onSubmitEditing: done } : null)}
-          textAlignVertical={dock ? "center" : "top"}
+          // The dock: the field's own keyboard (numbers, a hidden password), and Return is "Done"
+          // (a `longText` takes a line break instead; "Done" is the button).
+          {...(dock ? { ...editorKeyboard(variant), ...(multiline ? null : { onSubmitEditing: done }) } : null)}
+          textAlignVertical={dock && !multiline ? "center" : "top"}
           style={[
             box,
             text,
@@ -467,10 +478,11 @@ function EditorBody({
 }
 
 /** The docked input's row: the input and "Done" side by side. Elsewhere the input alone, as before. */
-function DockRow({ dock, done, children }: { dock: boolean; done: ReactNode; children: ReactNode }) {
+function DockRow({ dock, bottom, done, children }: { dock: boolean; bottom: boolean; done: ReactNode; children: ReactNode }) {
   if (!dock) return <>{children}</>;
+  // A growing input has "Done" at its foot; a one-line input has it beside its middle.
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+    <View style={{ flexDirection: "row", alignItems: bottom ? "flex-end" : "center", gap: 8 }}>
       {children}
       {done}
     </View>

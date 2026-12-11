@@ -1177,15 +1177,21 @@ ended up behind the header. So on phones (`inlineFieldMode`) a `TextField` of an
 free-text box of an `OpenChoicePicker` are a press target (`PressField.tsx`: the field's box, value
 or placeholder, a dot per character for a password, greyed and inert when the field cannot be
 typed in; a button named by the field and its value, hint "Opens the editor"). The press opens the
-form's editor (`editorContainerFor`): a `longText` the full-screen page; a `shortText`, `number`,
-`obscured` or the free-text row the docked input (`EditorDock`): a transparent React Native
-`Modal` that fades in over the dimmed chat (50 % black: the host moves the chat and its composer
-up with the keyboard behind it), with a card on the keyboard's top edge holding the
-field's name (one line), a one-line input with the field's keyboard (`editorKeyboard`) and "Done",
-and the check messages and counter. A tap on the dimmed chat, Android's back and Return are
-"Done"; the expand icon (`shortText` and the free-text row only, `dockExpandable`) draws the page
-in the same window, on the same session. Selecting the "Other" row opens it where the web focuses
-the box. Expand buttons still open the page. It is the same `EditorBody` and session as the page
+form's editor (`editorContainerFor`): every variant and the free-text row the docked input
+(`EditorDock`), the full-screen page only from an expand button. The dock is a transparent React
+Native `Modal` that fades in over the dimmed chat (50 % black: the host moves the chat and its
+composer up with the keyboard behind it), with a card on the keyboard's top edge holding the
+field's name (one line), the input with the field's keyboard (`editorKeyboard`) and "Done",
+and the check messages and counter. The input is one line, except for a `longText`
+(`dockMultiline`): it grows with its text from one line up to at most 6 lines, fewer where the
+card would cover more than about half of the room above the keyboard (`dockInputBounds`: window
+height minus keyboard, never under 2 lines), then scrolls inside itself (a native `Modal` has no
+host sheet to share the drag with); "Done" sits at its foot. A tap on the dimmed chat, Android's
+back and the Done button are "Done"; Return is "Done" for every variant but `longText`, where it
+inserts a line break. The expand icon (`shortText`, `longText` and the free-text row,
+`dockExpandable`) draws the page in the same window, on the same session, with the same text
+(no second `Modal`). Selecting the "Other" row opens it where the web focuses the box. The
+field's own expand button, next to it in the form, opens the page directly for every variant. It is the same `EditorBody` and session as the page
 (echo guard, writes, drafts, conflicts, the other-editor bridge; a password written `masked`), and
 the card follows the keyboard with the page's frame (`PhoneFrame`: `KeyboardAvoidingView` on iOS,
 `AndroidPage` on Android). The editor now finds every variant (`fieldInfoOf`); a field that turns
@@ -1297,8 +1303,8 @@ warning colour from 90 % of the limit, the danger colour above it. A `regex` lim
     window gains focus too. So the input is focused on `onShow` (blurred first: a focused
     input ignores a second focus) and again after `TYPING_FOCUS_RETRY_MS` while neither
     keyboard source reported a keyboard; the attempts stop when the `Modal` closes.
-- iOS and Android, a press on a one-line field: the docked input (see "Phone input rule" above),
-  sharing this page's frame and keyboard handling.
+- iOS and Android, a press on a field: the docked input (see "Phone input rule" above), sharing
+  this page's frame and keyboard handling; a `longText` card is simply taller.
 
 - The editor's input holds the text being typed and nothing else is kept there: every
   change is written at once with the same `setValue` as the inline field, so an edit takes

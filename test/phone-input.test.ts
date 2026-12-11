@@ -2,9 +2,9 @@
  * The phone input rule: on iOS and Android no inline field takes the keyboard. Paseo moves the
  * whole chat up for the keyboard without scrolling it, so an inline input low on the screen
  * ended up behind the header. A field is a press target that opens the form's editor in a
- * surface the plugin owns: the docked input (one line above the keyboard) for `shortText`,
- * `number`, `obscured` and the free-text row of an `OpenChoicePicker`, the full-screen page for
- * `longText` and for any expand button. The web keeps its inline inputs and dialog.
+ * surface the plugin owns: the docked input above the keyboard for every variant (one line;
+ * a `longText` grows up to a cap) and the free-text row of an `OpenChoicePicker`, the full-screen
+ * page from the field's expand button or the card's expand icon. The web keeps its inline inputs and dialog.
  */
 import { describe, expect, it } from "vitest";
 import editorSource from "../client/renderer/FieldEditor.tsx?raw";
@@ -14,6 +14,10 @@ import textFieldSource from "../client/components/TextField.tsx?raw";
 import {
   advanceEditorSession,
   dockExpandable,
+  dockInputBounds,
+  dockMultiline,
+  DOCK_MAX_LINES,
+  heightForLines,
   editorContainerFor,
   editorKeyboard,
   inlineFieldMode,
@@ -59,12 +63,13 @@ describe("phone input rule: pure decisions", () => {
     expect(inlineFieldMode("windows")).toBe("type");
   });
 
-  it("chooses the container per variant: dock for one line, page for longText and the expand button", () => {
+  it("chooses the container: dock on every tap, page only from the field's expand button", () => {
     for (const platform of ["ios", "android"]) {
       expect(editorContainerFor(platform, "shortText")).toBe("dock");
       expect(editorContainerFor(platform, "number")).toBe("dock");
       expect(editorContainerFor(platform, "obscured")).toBe("dock");
-      expect(editorContainerFor(platform, "longText")).toBe("page");
+      expect(editorContainerFor(platform, "longText")).toBe("dock");
+      expect(editorContainerFor(platform, "longText", { large: true })).toBe("page");
       // The free-text row is one line, whatever it reports.
       expect(editorContainerFor(platform, "shortText", { other: true })).toBe("dock");
       expect(editorContainerFor(platform, "longText", { other: true })).toBe("dock");
@@ -79,11 +84,34 @@ describe("phone input rule: pure decisions", () => {
     }
   });
 
-  it("offers the full-screen page from the dock only for one-line texts", () => {
+  it("offers the full-screen page from the dock for the texts, not for a number or a password", () => {
     expect(dockExpandable("shortText", false)).toBe(true);
     expect(dockExpandable("shortText", true)).toBe(true);
+    expect(dockExpandable("longText", false)).toBe(true);
     expect(dockExpandable("number", false)).toBe(false);
     expect(dockExpandable("obscured", false)).toBe(false);
+  });
+
+  it("a docked longText is multi-line; the other variants stay one line", () => {
+    expect(dockMultiline("longText")).toBe(true);
+    for (const variant of ["shortText", "number", "obscured"] as const) expect(dockMultiline(variant)).toBe(false);
+  });
+
+  it("caps the docked longText so the card covers about half of the room above the keyboard", () => {
+    // Tall phone, keyboard up: the cap of the design (6 lines).
+    expect(dockInputBounds(800, 336)).toEqual({ min: 44, max: heightForLines(DOCK_MAX_LINES) });
+    expect(dockInputBounds(2000, 400).max).toBe(heightForLines(DOCK_MAX_LINES));
+    // No keyboard reported: the window is the room, the same cap.
+    expect(dockInputBounds(800, 0).max).toBe(heightForLines(DOCK_MAX_LINES));
+    expect(dockInputBounds(0, 0).max).toBe(heightForLines(DOCK_MAX_LINES));
+    // A small phone: fewer lines, and the card (84 pt of chrome + input) stays within half the room.
+    const small = dockInputBounds(640, 300);
+    expect(small.max).toBeLessThan(heightForLines(DOCK_MAX_LINES));
+    expect(small.max + 84).toBeLessThanOrEqual((640 - 300) / 2);
+    // Little room (landscape): two lines still, never less; the input starts at one touch line.
+    expect(dockInputBounds(360, 220)).toEqual({ min: 44, max: heightForLines(2) });
+    // More keyboard never means a taller input.
+    expect(dockInputBounds(800, 500).max).toBeLessThanOrEqual(dockInputBounds(800, 300).max);
   });
 
   it("gives the docked input the inline field's keyboard", () => {
@@ -223,12 +251,16 @@ describe("phone input rule: the docked input", () => {
     expect(editorSource.match(/<KeyboardAvoidingView\b/g)).toHaveLength(1);
   });
 
-  it("is the same editor body and session: one input, the field's keyboard, Return is Done", () => {
+  it("is the same editor body and session: one input, the field's keyboard, Return is Done (a line break for longText)", () => {
     const body = between(editorSource, "function EditorBody(", "function DockRow(");
     expect(body.match(/<TextInput\b/g)).toHaveLength(1);
-    expect(body).toContain("multiline={!dock}");
-    expect(body).toContain("{...(dock ? { ...editorKeyboard(variant), onSubmitEditing: done } : null)}");
-    expect(body).toContain('<DockRow dock={dock} done={<DoneButton editable onPress={done} alignSelf="center" />}>');
+    expect(body).toContain("const multiline = !dock || dockMultiline(variant);");
+    expect(body).toContain("multiline={multiline}");
+    // The dock's longText grows within `dockInputBounds`; Return submits only the one-line variants.
+    expect(body).toContain("const dockBounds = dockInputBounds(dimensions.height, phoneKeyboard);");
+    expect(body).toContain("{ flex: 1, minHeight: dockBounds.min, maxHeight: dockBounds.max }");
+    expect(body).toContain("{...(dock ? { ...editorKeyboard(variant), ...(multiline ? null : { onSubmitEditing: done }) } : null)}");
+    expect(body).toContain('<DockRow dock={dock} bottom={multiline} done={<DoneButton editable onPress={done} alignSelf="center" />}>');
     // The same uncontrolled input and echo guard (IME), and the same writes, masked for a password.
     expect(body).toContain("defaultValue={mounted.text}");
     expect(body).toContain("key={mounted.key}");
@@ -242,6 +274,7 @@ describe("phone input rule: the docked input", () => {
   it("picks the container once per opened editor, from the variant, the row and the expand button", () => {
     const field = between(editorSource, "export function FieldEditor(", "\n}\n");
     expect(field).toContain("editorContainerFor(Platform.OS, variant, { other, large: editor.large })");
+    expect(field).toContain("expandable: dockExpandable(variant, other)");
     expect(field).toContain("if (session === null) opened.current = null;");
     expect(field).toContain("open={session !== null && container === \"page\"}");
     expect(field).toContain("open={session !== null && container === \"dock\"}");

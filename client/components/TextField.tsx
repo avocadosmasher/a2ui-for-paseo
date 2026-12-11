@@ -1,8 +1,8 @@
 /** Basic catalog `TextField` (shortText, longText, number, obscured). On the web it is an
  * inline input (Paseo's TextInput). On a phone (iOS, Android) it never takes the keyboard: it
  * is a press target that looks like the field (`./PressField.tsx`) and opens the form's editor,
- * the docked input above the keyboard for `shortText`, `number` and `obscured`, the full-screen
- * page for `longText` (`editorContainerFor`). Paseo moves the whole chat up for the keyboard
+ * the docked input above the keyboard for every variant (a `longText` grows up to a cap), the
+ * full-screen page from the card's or the field's expand button (`editorContainerFor`). Paseo moves the whole chat up for the keyboard
  * without scrolling it, so an inline input low on the screen ended up behind the header.
  *
  * `number` and `obscured` are one fixed line. `shortText` and `longText` grow with their
@@ -163,7 +163,7 @@ function GrowingTextField({ def, scope, a11y, variant }: ComponentProps & { vari
       ) : null}
       <View>
         {PRESS ? (
-          // Phones: the docked input for a `shortText`, the full-screen page for a `longText`.
+          // Phones: the docked input for every variant (the page from an expand button).
           <PressField
             name={name}
             value={value}
