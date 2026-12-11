@@ -27,10 +27,12 @@ agent ──a2ui_render({messages} | {express})──▶ server/tool/render-tool
    │                                         │
    │       user edits ──(debounced)──▶ RPC surface.save_draft ─▶ server/surfaces/drafts.ts
    │                                         │   writes the edit into the row (all devices see it)
+   │       a picked file ──▶ RPC attachment.begin/chunk/finish ─▶ server/attachments/ (bytes on disk;
+   │                          the reference it returns is written to the field like any edit)
    │       Button action.event ──▶ RPC surface.submit ─▶ server/surfaces/submit.ts
    │                                         │   checks @checks + revision, builds the spec
    │                                         │   `action` message (shared/action), locks the row
-   ◀──── paseo.agents.ref(id).send(prompt, {activeTurnBehavior: "queue"}) ──┘
+   ◀──── paseo.agents.ref(id).send(prompt, {activeTurnBehavior: "queue"[, images]}) ──┘
 ```
 
 - The server never trusts client-side resolution: on submit it applies the last edits,
@@ -56,6 +58,7 @@ agent ──a2ui_render({messages} | {express})──▶ server/tool/render-tool
 | `shared/eval/` | Binding resolution, coercion, `@checks` evaluation; `probe.ts` (which expressions of a component fail), `reads.ts` (which data paths an expression reads) | shared core |
 | `shared/functions/` | One module per catalog function group + `registry.ts`; `expression.ts` is the `formatString` parser; `regex-dialect.ts` parses and vets `regex` patterns and `regex-engine.ts` matches them (never the JavaScript `RegExp`) | **B-1** (add remaining functions) |
 | `shared/surface/` | Surface state, reducer for the four messages, tree helpers, render walk and render plan (`walk.ts`), the limits shared by server and client (`limits.ts`) | shared core |
+| `shared/attachments.ts` | The attachment reference of `AttachmentInput` / `VoiceInput` (`readAttachmentRef`), limits, chunk framing (`encodeChunk`), sizes and lengths, image scaling, stored file names, image sniffing; the same on the daemon and every device | shared core |
 | `shared/date-range.ts` | Whole days and periods of whole days (`parseDay`, `spanDays`: both ends count) for `DateRangeInput`, the same on the server (validation, answer summary) and on the client (the picker) | shared core |
 | `shared/text/` | Markdown helpers: `toMarkdownSubset` (what `Text` hands to the Markdown renderer), `stripMarkdown`; `question.ts` (a `Question`'s title as a name, and when an input's label only repeats it) | shared core |
 | `shared/action/` | Spec `action` message builder, readable answer summary | shared core |
@@ -65,9 +68,11 @@ agent ──a2ui_render({messages} | {express})──▶ server/tool/render-tool
 | `client/locales/`, `client/messages.ts`, `client/message.ts` | The translations (`en.json`, `ko.json`), the one module that registers them with Paseo (`defineTranslations`, `useT`), and the `Message` type (key + values) that pure modules return in place of a sentence | shared core |
 | `client/components/` | One file per catalog component + `registry.ts` (a renderer table per catalog; `catalog-dispatch.ts` decides which catalog a component is looked up in); unknown types render `Placeholder.tsx`; `text-field-logic.ts` holds every decision of `TextField` and its large editor as pure functions, `open-choice-logic.ts` those of `OpenChoicePicker`, `question-logic.ts` those of `Question` (what is folded, when an input's label is drawn), `date-range-logic.ts` those of `DateRangeInput` (the two-tap selection, disabled days, its texts); `calendar.tsx` (the field, buttons, month header and day grid both date pickers draw); `check-text.ts` (what a failing check says), `datetime-text.ts` (dates and times of the plugin's own UI) | **B-1** |
 | `client/renderer/` | Row renderers, surface view, `Node` (dispatch, accessibility, error boundary), child lists; `frame-policy.ts` (which components are always framed); `ReviewFrame` (changes and conflicts around any component; `change-mark.ts` decides how a changed value is marked), `ReviewPanel` (acknowledge control, every unresolved conflict, with its choices when its field does not show them, change history) with `NoticeQuote` (the whole text of a removed edit, to copy; its decisions are in `notice-quote.ts`); `FieldEditor` (the large text editor, one per form) | shared core / **B-2** |
-| `client/state/` | `useSurfaceSession` (submit/unlock/acknowledge/resolve calls); `outbox.ts` (unsaved edits per surface, outside React: debounced save, ordered requests, retry, flush); `save-policy.ts` (what a rejection means for the edits); `rpc-message.ts` (the message for a refused request, from its code); `seen.ts` (reporting a form as drawn); `review.ts` reads what needs review from the row; `inline-conflicts.ts` + `useDrawnConflicts.ts` (which conflicts show their choices next to their field, per form); `useFieldEditor.ts` + `editor-memory.ts` (which field the large editor is open on); `other-text-memory.ts` (the text of a deselected free-text row of an `OpenChoicePicker`, kept on the device only); `capacity.ts` (the "almost full" notice) | **B-2** |
+| `client/state/` | `useSurfaceSession` (submit/unlock/acknowledge/resolve calls); `outbox.ts` (unsaved edits per surface, outside React: debounced save, ordered requests, retry, flush); `save-policy.ts` (what a rejection means for the edits); `rpc-message.ts` (the message for a refused request, from its code); `seen.ts` (reporting a form as drawn); `review.ts` reads what needs review from the row; `inline-conflicts.ts` + `useDrawnConflicts.ts` (which conflicts show their choices next to their field, per form); `useFieldEditor.ts` + `editor-memory.ts` (which field the large editor is open on); `other-text-memory.ts` (the text of a deselected free-text row of an `OpenChoicePicker`, kept on the device only); `capacity.ts` (the "almost full" notice); `uploads.ts` (uploads of attachment fields, outside React, and the thumbnails this device picked) | **B-2** |
+| `client/media/` | The device side of attachment fields: `types.ts` (picked file, recorder, player, capabilities), `sources.ts` (one API, the platform chosen at run time), `native.ts` (iOS and Android through the app's Expo modules, undocumented, see "AttachmentInput and VoiceInput"); the web side is in `client/web.ts` | **B-1** |
 | `client/transform.ts` | Hides the raw tool-call row of the render tool | shared core |
 | `server/surfaces/` | Store (per-agent queue + rebuild), drafts, submit/lock/unlock, timeline sync (`commitRecord`: row first, then memory); `changes.ts` (plans agent updates and user edits with change tracking, as copies), `review.ts` (seen, acknowledge, resolve conflict) | **B-2** |
+| `server/attachments/` | `store.ts` (files on disk under the plugin's data folder, chunks, limits, retention, `sweep`), `rpc.ts` (the upload requests), `fields.ts` (what a submit checks and sends: references, paths, image blocks), `node-api.d.ts` (the few Node APIs used, declared like `client/web.ts` declares the DOM) | shared core |
 | `server/validation/` | `validate.ts` (the pipeline), `guards.ts` (size, depth, deadline), `explain.ts` (precise messages), `schemas.ts` + `gate.ts` (official schemas and both catalogs, applied node by node, each component against the catalog it resolves to), `surface-checks.ts` (depth, reachability, expansion, media URLs, expressions) | shared core |
 | `server/formats/` | Tool input schema (`input.ts`: `messages` or `express`), the Express compiler wrapper (`express.ts`: one catalog, or both for a program that uses the mix-in component, then normalised) and a scanner for what the compiler does not report (`express-scan.ts`) | **B-3** |
 | `server/prompt/` | Tool description and system-prompt hint per taught format, submit prompt text | **B-3** |
@@ -110,7 +115,7 @@ The tool always accepts two alternative fields; giving both or neither is a tool
   - Validation issues on the compiled JSON are rewritten to name the Express variable
     (`/express component "memo" (TextField)/value`); a program that recreates an existing surface gets
     a hint on how to write an update (`surface("<id>")` without `root`).
-  - A program that calls a mix-in component, `OpenChoicePicker(...)`, `Question(...)`, `StylePreview(...)` or `DateRangeInput(...)` (found by
+  - A program that calls a mix-in component, `OpenChoicePicker(...)`, `Question(...)`, `StylePreview(...)`, `DateRangeInput(...)`, `AttachmentInput(...)` or `VoiceInput(...)` (found by
     `express-scan.ts`, so not inside a string or a comment), is compiled with both catalogs; every other program goes through the one-catalog
     compiler and compiles to exactly what it did before the second catalog existed
     (`test/open-choice-express.test.ts`). With several catalogs the official compiler binds a
@@ -188,7 +193,7 @@ without edits. Express signatures follow the official positional order (a test c
 `@a2ui/agent`'s prompt generator); `weight` and `checks` are left out and checks are taught as
 trailing `?fn(...)` arguments. Both texts carry the same form-writing rules and one equivalent
 example (a test checks that they are valid and produce the same answer summary). Tests cap the
-sizes: JSON 6243 characters, Express 5572 (5891 and 5336 before `DateRangeInput`, 5445 and 4962 before `StylePreview`); the hint is 491 characters
+sizes: JSON 6872 characters, Express 5973 (6243 and 5572 before `AttachmentInput` and `VoiceInput`, 5891 and 5336 before `DateRangeInput`, 5445 and 4962 before `StylePreview`); the hint is 491 characters
 (JSON) and 493 (Express), 626 and 628 for a sub-agent.
 
 Decisions recorded here:
@@ -248,6 +253,13 @@ Decisions recorded here:
   (197 -> 213 characters), so the descriptions grew from 5891 and 5336 to 6243 (+352) and 5572
   (+236). The date form of `min`/`max`, two separate paths and a check that names a path are
   left to the rejections. See "DateRangeInput". Not measured with models yet.
+- **`AttachmentInput` and `VoiceInput` are taught as one rule each with their properties**
+  (`ATTACHMENT_RULE`, 325 characters in JSON, 222 in Express; `VOICE_RULE`, 273 and 177). Each
+  says when to use it, that `value` binds an array that starts `[]` (a path that starts `null`),
+  what the answer gives (the saved paths; the recording's path and length), and shows one
+  fragment. The catalog line names both (213 -> 242 characters), so the descriptions grew from
+  6243 and 5572 to 6872 (+629) and 5973 (+401). Limits and other spellings are left to the
+  rejections. See "AttachmentInput and VoiceInput". Not measured with models yet.
 - **ChoicePicker option values are short ids, labels are display text.** The answer summary shows
   labels, the action JSON and the data model hold ids. Ids stay stable when wording or language
   changes, are what the agent writes back in later `updateDataModel` calls, and never collide when
@@ -406,6 +418,12 @@ that component instead of blank text (`displayErrors`, `ExpressionErrorMark`).
 | Drawn components after template expansion | 2,000 | `MAX_RENDERED_NODES` | validation (with the data of that call); the same constant stops the server walks (answer summary, change tracking) and the client (`renderPlan`: each list draws what the walk reached, then a notice; the summary ends with a "not listed" line) |
 | One tool call | 256 KiB | `MAX_BATCH_BYTES` | validation |
 | One surface (components + data) | 60 KiB | `MAX_ROW_BYTES` | validation |
+| One attached file | 25 MiB (`maxSizeMB` at most 25, default 10) | `MAX_ATTACHMENT_BYTES` | device, upload (`attachment.begin`, every chunk), submit |
+| Files of one `AttachmentInput` | 10 (`maxCount`, default 5) | `MAX_ATTACHMENT_COUNT` | device, submit |
+| All files stored for one form | 100 MiB | `MAX_SURFACE_BYTES` | upload |
+| One recording | 600 s (`maxSeconds`, default 120) | `MAX_VOICE_SECONDS` | device |
+| Image blocks in one answer | 20 (more are listed by path) | `MAX_PROMPT_IMAGES` | submit |
+| One upload request | 256 KiB of file | `CHUNK_BYTES` | device |
 | Regex pattern | 256 code points, 2,500 instructions | `MAX_PATTERN_CODE_POINTS`, `MAX_PROGRAM_SIZE` | validation (`EXCESSIVE_REPETITION`) and at match time |
 | Regex value | 4,096 code points | `MAX_VALUE_CODE_POINTS` | match time: longer values do not match (spec) |
 | One regex match | 500,000 state visits (about 10 ms on a desktop) | `MAX_MATCH_STEPS` | match time: expression error |
@@ -449,12 +467,13 @@ reference implementation (`web_core`) third. Where this renderer differs, it is 
 
 | Topic | This renderer | Why |
 | --- | --- | --- |
-| Catalogs | Two fixed catalogs: the basic catalog and the plugin's own mix-in catalog with four components (see "Catalogs and the plugin's own components"). A `catalogId` / `@catalogId` that names any other one is `Catalog not found`; no inline catalogs. | A plugin cannot receive component code from an agent. `createSurface.catalogId` is optional as in the spec; a surface without it has no default catalog, so its components need `@catalogId` and its calls `catalogId` (official cases: no fallback even with a single catalog). |
+| Catalogs | Two fixed catalogs: the basic catalog and the plugin's own mix-in catalog with six components (see "Catalogs and the plugin's own components"). A `catalogId` / `@catalogId` that names any other one is `Catalog not found`; no inline catalogs. | A plugin cannot receive component code from an agent. `createSurface.catalogId` is optional as in the spec; a surface without it has no default catalog, so its components need `@catalogId` and its calls `catalogId` (official cases: no fallback even with a single catalog). |
 | Validation unit | Each tool call is validated as a whole against the surfaces it leaves behind (always "strict"; no permissive buffering, no per-call `validationConfig`). | The tool call is the unit that is drawn and the only point where the agent can be told what is wrong. `createSurface` without components is accepted (spec: components may follow) with a note in the tool result; a surface that has components needs `root`, and no dangling references. |
 | Unreachable components | Only components sent in the current call must be reachable from `root`. | The reference in strict mode also rejects a component that an update disconnects; A2UI has no message to delete a component, so a form could never drop a field. |
 | Function-call messages | `callRendererFunction` and `agentFunctionResponse` are rejected by name; a call to a function the renderer lacks is an error, not a `callAgentFunction`. | The tool returns at once and the answer travels as a prompt; there is no channel for a response message. |
 | Errors to the agent | Tool result text (issues with paths, or warnings), not spec `error` envelopes. | Same reason; the codes (`INTEGRITY_ERROR`, `CATALOG_NOT_FOUND`, `EXCESSIVE_REPETITION`, ...) appear in the text. |
 | Video, AudioPlayer | A card that opens the media externally. | The client bundle cannot import a media player. |
+| Files and recordings | `AttachmentInput` and `VoiceInput` keep the bytes on the daemon and write plain JSON references to the data model; a reference the daemon did not store for that form is refused at the submit. | The data model is plain JSON (the spec), so bytes cannot go into it; the A2UI action carries the references, and the paths and images reach the agent with the readable answer. |
 | DateTimeInput | Own picker built from primitives. | Same: no native picker module can be imported. |
 | TextField `shortText` | A wrapping input whose value is one line (Return ends the edit, a pasted line break becomes a space). The guide says "standard single-line input field". | A one-line box hides most of a long answer; the value the agent receives is the same. See "Text fields and the large editor". |
 | Number, currency, date text | Always en-US, computed without `Intl`, in every app language. | Hermes ships a partial `Intl`; pinning the locale gives the same text on the daemon and on every device, which change tracking compares. Only the plugin's own UI follows the app's language (see "Languages"). |
@@ -476,8 +495,8 @@ The same decisions for functions are pinned by `test/review/functions-vs-referen
 
 The renderer supports two catalogs (`SUPPORTED_CATALOG_IDS` in `shared/protocol/capabilities.ts`):
 the A2UI v1.0 basic catalog and a small mix-in catalog of its own,
-`urn:a2ui-for-paseo:catalog:v1` (`shared/a2ui/schemas/paseo_catalog.json`), with four components,
-`OpenChoicePicker`, `Question`, `StylePreview` and `DateRangeInput` (see "Question", "StylePreview" and "DateRangeInput" below). There is no capability handshake with
+`urn:a2ui-for-paseo:catalog:v1` (`shared/a2ui/schemas/paseo_catalog.json`), with six components,
+`OpenChoicePicker`, `Question`, `StylePreview`, `DateRangeInput`, `AttachmentInput` and `VoiceInput` (see "Question", "StylePreview", "DateRangeInput" and "AttachmentInput and VoiceInput" below). There is no capability handshake with
 the agent; the tool description is how it learns the second catalog.
 
 **Why a component of its own.** A choice with an "Other (type your own)" answer needs, in the
@@ -978,6 +997,143 @@ Limits: the band, the sheet on a narrow phone, the Korean prompt line and the sc
 order of a day are verified by hand on a device, like the rest of the UI; whether the host knows
 the `CalendarRange` icon is not known in tests (the field falls back to `Calendar`).
 
+### AttachmentInput and VoiceInput
+
+**Why.** "Send me a screenshot", "attach the contract", "tell me in your own words" are
+answers a form could not take: the user left the form to paste a path or attach in the message
+box, and the answer arrived without its context. The two components take them in the form, on
+the phone as on the desktop.
+
+**Properties** (in this order, which is also the Express positional order):
+
+- `AttachmentInput`: `label` (`DynamicString`), `value` (`DataBinding`, required: the path of an
+  array, initially `[]`), `accept` (`"image"` | `"file"`, default `"file"`), `maxCount`
+  (integer 1 to 10, default 5), `maxSizeMB` (number, above 0, at most 25, default 10),
+  `@checks` (`Checkable`), `weight`.
+- `VoiceInput`: `label`, `value` (`DataBinding`, required: the path of one reference, initially
+  `null`), `maxSeconds` (integer 5 to 600, default 120), `@checks`, `weight`.
+
+```json
+{"id":"pics","component":"AttachmentInput","@catalogId":"urn:a2ui-for-paseo:catalog:v1","label":"Screenshots","value":{"@path":"/pics"},"accept":"image","maxCount":3},
+{"id":"memo","component":"VoiceInput","@catalogId":"urn:a2ui-for-paseo:catalog:v1","label":"Voice note","value":{"@path":"/memo"},"maxSeconds":60}
+```
+
+In Express: `pics = AttachmentInput("Screenshots", $/pics, "image", 3)` and
+`memo = VoiceInput("Voice note", $/memo, 60)`; `?required("Attach one")` compiles to a check on
+the bound path (the component has `value`, unlike `DateRangeInput`), and `required` fails on `[]`
+and on `null`.
+
+**Data: references, never bytes.** The data model is plain JSON, so a file cannot be in it. The
+bound value holds references (`shared/attachments.ts`):
+
+```json
+{"id":"3f1c0a9d2b7e4c5a8f6e1d20","name":"photo.jpg","mimeType":"image/jpeg","size":1258291,"kind":"image"}
+```
+
+`kind` is `image`, `file` or `audio`; a recording adds `durationMs`. `id` is 24 hex digits the
+daemon chose when the upload began; a path is never in a reference. A reader ignores keys it
+does not know and reads `transcript` when it is a string, so a later version that transcribes
+recordings can add it to the reference without breaking a stored form or an older device (the
+answer then quotes it under the recording). `value` is a `DataBinding`, an allowed common type,
+so any validator that follows the catalog refuses a literal there; the catalog still validates
+against the official `catalog_definition.json` and the official Express compiler and prompt
+generator read it (`test/attachments.test.ts`, `test/express-vendor.test.ts`).
+
+**The devices** (`client/media/`). Each control is drawn only when what it needs is there,
+looked up at run time; with nothing, the field says "Attaching is not available on this device.
+Attach it in Paseo's message box instead." An image field offers Photos and Camera, a file field
+Photos, Camera and File.
+
+| Platform | Photos / Camera / File | Images downscaled | Voice | Playback |
+| --- | --- | --- | --- | --- |
+| Desktop app (Electron), browsers | `<input type="file">` (`accept` per field; the camera through `capture`, offered only on a touch device), several files at once | canvas, JPEG, 2000 px long side | `getUserMedia` + `MediaRecorder` (WebM/Opus in Chrome and Electron, MP4 in Safari) | HTML audio |
+| Android | `ExponentImagePicker.launchImageLibraryAsync` / `launchCameraAsync` (+ `requestCameraPermissionsAsync`), `ExpoDocumentPicker.getDocumentAsync`, bytes through `new FileSystem.FileSystemFile(uri).base64()`: the calls a probe on the owner's phone made (Paseo 0.19.1, Expo SDK 57); one file per pick | `ExpoImageManipulator` (present; the call itself not verified) | `ExpoAudio.AudioRecorder`, AAC in `.m4a`, 64 kbit/s mono (verified) | `ExpoAudio.AudioPlayer` (not verified) |
+| iOS | the same Expo APIs, not verified | the same, not verified | the same (with `setAudioModeAsync`), not verified | not verified |
+
+The phone path is undocumented: plugin code reaches the app's own Expo modules through
+`globalThis.expo.modules` (`client/media/native.ts`), and any Paseo update may change that.
+Every module and function is feature-detected and every call wrapped; a failure says what went
+wrong in the field. The recorder is a small interface (`VoiceRecorder`: permission, start,
+elapsed, stop, cancel, and `onData` for raw audio), so a backend that streams PCM to the daemon's
+speech-to-text (Paseo's own dictation uses `ExpoTwoWayAudio` and 16 kHz PCM, which this version
+does not touch) can be added without changing the component. A recording stops when the app goes
+to the background, and is kept; the recorder and Paseo's composer dictation are not otherwise
+coordinated.
+
+**Transport.** A plugin RPC carries binary data only as its whole input (a top-level
+`Uint8Array`), and the relay caps a frame at 32 MiB (Android closes a send over 16 MiB). So a
+file goes in pieces: `attachment.begin` (the field, name, type, size, length: the daemon checks
+the field's type and size limits and the form's total, and gives the id), `attachment.chunk`
+(256 KiB per request; the bytes start with `A2UC`, a header length and `<id>:<index>`, then the
+payload, `encodeChunk`), `attachment.finish` (all bytes arrived: the daemon writes the file and
+answers with the reference), `attachment.remove` (the user took it out). Chunks come in order; the
+same chunk again is accepted (a retry after a lost answer), another order refused. The device
+retries a chunk three times; a failed upload stays in the list with its reason and a retry
+button. The uploads live outside React (`client/state/uploads.ts`), so a row that scrolls away
+or moves below a reply does not stop one; the finished reference waits there until the field is
+drawn and takes it.
+
+**Drafts, conflicts, change tracking.** The reference array (or the one reference) is the
+value: the field writes it with `setValue`, one edit of one path, so the outbox, drafts, the
+conflict choices and "acknowledged → latest" work with no code of their own. A value reads as
+its file names in change lines and marks (`photo.jpg, notes.pdf`; a recording
+`voice-2026-12-11-153012.m4a (0:42)`).
+
+**Storage, kept for, privacy.** The daemon stores each file under its own data folder,
+`$PASEO_HOME/plugin-data/a2ui-for-paseo/uploads/<agent>/<surface>/<id>/<name>` (`~/.paseo` without
+`PASEO_HOME`; `plugin-data/` is the folder plugins keep their data in, Paseo does not touch it),
+with a `meta.json` (name, type, size, kind, length, upload and submit times). `<agent>` and
+`<surface>` are the ids when plain, else a cleaned form with a digest; `<name>` is the device's
+name reduced to `A-Z a-z 0-9 . _ -`. Files are removed:
+
+- when the user removes one from the form before it was sent to the agent (at once);
+- 7 days after the upload when it was never sent (`UNSUBMITTED_RETENTION_MS`);
+- 30 days after the last submit that sent it (`SUBMITTED_RETENTION_MS`): the agent was given the
+  path and may still read it;
+- with every file of the agent when the agent is archived (`agent.archive.after`; if the agent is
+  restored, its forms show the references and a submit says the files are gone);
+- an upload that stopped halfway, an hour after its last chunk.
+
+The daemon sweeps at plugin start and every 6 hours. Files never leave the daemon's machine
+except to the agent's model provider, as image blocks of the answer, and only images; everything
+else is a path the agent opens on that machine with its own tools. The device keeps a thumbnail
+or a recording it made in memory for the app session only (`uploads.ts`), so other devices see a
+name and a size.
+
+**What the agent receives.** The submit checks every reference of every drawn field before
+anything is sent: an id the store gave for this agent and this form (`lookup`), not more than
+`maxCount`, an image in an image field and a recording in a `VoiceInput`, within the size limit.
+Otherwise nothing is sent and the user is told which file (`attachment_missing`,
+`attachment_count`, `attachment_type`, `attachment_size`). The readable answer is worded from the
+daemon's facts, not from the reference in the data model; names are quoted as JSON strings:
+
+```text
+- Screenshots: 1 file
+    - "photo.jpg" (image/jpeg, 1.2 MB; image 1): /home/me/.paseo/plugin-data/a2ui-for-paseo/uploads/agent-1/review/3f1c0a9d2b7e4c5a8f6e1d20/photo.jpg
+- Documents: 1 file
+    - "spec, v2.pdf" (application/pdf, 340 KB): /home/me/.paseo/plugin-data/a2ui-for-paseo/uploads/agent-1/review/abcdef0123456789abcdef01/spec_v2.pdf
+- Voice note: voice recording 0:42 "voice-2026-12-11-153012.m4a" (audio/mp4, 330 KB): /home/me/.paseo/plugin-data/a2ui-for-paseo/uploads/agent-1/review/fedcba9876543210fedcba98/voice-2026-12-11-153012.m4a
+```
+
+Images go with the prompt as image blocks (`send(text, { images: [{ data, mimeType }] })`, the
+daemon resizes them), up to 20, numbered in the order listed; a file is sent as an image only
+when its bytes are JPEG, PNG, GIF or WebP (`sniffImageType`), whatever type the device named. A
+host that refuses the image blocks gets the answer again without them and a line that says to
+open them from the paths. The legend (`ATTACHMENT_LEGEND`) is added only for a form that draws one
+of the two components; every other prompt is byte for byte what it was. Audio has no attachment
+type in the agent API: a recording is a path and a length. The A2UI action's `context` holds the
+references as the data model does.
+
+**Validation** (`explain.ts`): the schema refuses a `value` that is not a binding, limits outside
+their ranges and an unknown `accept`; other spellings name what is meant (`maxFiles`, `maxSize`,
+`mimeTypes`, `maxDuration`, ...). The media check sees the bound path as written by the user, so
+an Image URL built from a file name is refused.
+
+Limits: the pickers, the camera, the recorder, the thumbnails and playback are verified by hand on
+a device; on a phone one file per pick; the browser cancel event is not reported everywhere (the
+dialog then simply closes); a removed file is deleted from the daemon at once even if the removal
+is later undone by a conflict choice (the submit then says the file is gone).
+
 ## Agent updates on a form in use
 
 The agent may update a surface the user is reading, editing or has already answered. All
@@ -1008,7 +1164,7 @@ text removes it, and `surface.acknowledge` empties `pending` and `notices`.
 
 *The mark in place* (`client/renderer/change-mark.ts`, presentation only). `ReviewFrame` draws
 each changed slot above its component. On an input (a component with a `value` property:
-TextField, CheckBox, ChoicePicker, Slider, DateTimeInput, OpenChoicePicker; or with `start` and
+TextField, CheckBox, ChoicePicker, Slider, DateTimeInput, OpenChoicePicker, AttachmentInput, VoiceInput; or with `start` and
 `end`: DateRangeInput; `INPUT_COMPONENTS`, a test derives the list from the catalogs) it reads "old → new" (`320,000 → 345,000`; "Changed. Was: old" when
 either side is longer than 80 characters). On a display-only component (a `Text`, a formatted
 price, a Question's title, a tab title) the component already shows the new value, so the mark
@@ -1498,7 +1654,7 @@ runtime in any language.
 | The default message of `required`, `length`, `numeric`, `email` under a field | the app's (`check-text.ts`, `shared/eval/check-failure.ts`) | shown when the agent gave a rule no message; the function's result is unchanged |
 | Labels, options, check messages, Markdown, surface ids, action names | as the agent wrote them | the agent's content |
 | What the user typed | as typed | never translated, also when it reads "Yes" or "(empty)" |
-| Output of `formatDate`, `formatNumber`, `formatCurrency`, `pluralize` | fixed (en-US) | the server compares displayed text; it must not depend on a device |
+| Output of `formatDate`, `formatNumber`, `formatCurrency`, `pluralize`; file sizes and recording lengths (`formatBytes`, `formatDuration`) | fixed (en-US) | the server compares displayed text; it must not depend on a device |
 | Tool description, system prompt hint, submit prompt, tool results, validation errors | English | text for the agent (`test/prompt-format.test.ts` caps its size) |
 | The answer kept in a "moved" marker (`lastSubmission.answers`) | the exact lines sent to the agent | it records what was answered; the words around it are translated |
 | Errors of the daemon, the host or the expression evaluator, inside a translated sentence (`{{detail}}`) | as they are | not the plugin's wording, and the agent is given the same text |
