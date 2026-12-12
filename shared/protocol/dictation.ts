@@ -51,10 +51,13 @@ export const dictationChunkRpc = defineRpc({
   output: resultSchema,
 });
 
+/** The highest chunk number: the chunk header carries at most 7 digits (`decodeChunk`). */
+export const MAX_CHUNK_SEQ = 9_999_999;
+
 /** `finalSeq`: the number of the last chunk sent, -1 when none was. */
 export const dictationFinishRpc = defineRpc({
   name: "dictation.finish",
-  input: z.object({ sessionId, finalSeq: z.number().int().min(-1) }),
+  input: z.object({ sessionId, finalSeq: z.number().int().min(-1).max(MAX_CHUNK_SEQ) }),
   output: resultSchema,
 });
 

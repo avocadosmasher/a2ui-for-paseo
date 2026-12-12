@@ -30,7 +30,7 @@ const surfaceRef = {
 
 /** Edits since the last save; `seq` is the client's latest edit number. */
 const draftFields = {
-  clientId: z.string().min(1),
+  clientId: z.string().min(1).max(512),
   seq: z.number().int().nonnegative(),
   ops: z.array(draftOpSchema),
 };
@@ -118,7 +118,7 @@ export const submitRpc = defineRpc({
     sourceComponentId: z.string().min(1),
     /** Collection scope of the component when it sits in a list template. */
     scopePath: z.string(),
-    indexStack: z.array(z.number().int().nonnegative()),
+    indexStack: z.array(z.number().int().nonnegative()).max(64),
     /** The agent revision the user was looking at. */
     seenRevision: z.number().int().nonnegative(),
   }),

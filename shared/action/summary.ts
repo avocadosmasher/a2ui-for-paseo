@@ -102,6 +102,8 @@ export interface AttachmentFacts {
   image?: number;
   /** The daemon's own facts of the file (name, type, size, length); the answer is worded from them. */
   stored?: AttachmentRef;
+  /** The length is the device's word (a recording the daemon cannot measure); the answer says so. */
+  lengthFromDevice?: boolean;
 }
 export type AttachmentResolver = (ref: AttachmentRef) => AttachmentFacts | null;
 
@@ -111,7 +113,7 @@ export type AttachmentResolver = (ref: AttachmentRef) => AttachmentFacts | null;
  */
 function fileLine(given: AttachmentRef, facts: AttachmentFacts | null | undefined): string {
   const ref = facts?.stored ?? given;
-  const length = ref.durationMs !== undefined ? `${formatDuration(ref.durationMs)} ` : "";
+  const length = ref.durationMs !== undefined ? `${formatDuration(ref.durationMs)}${facts?.lengthFromDevice ? " (length as the device reported it)" : ""} ` : "";
   const image = facts?.image !== undefined ? `; image ${facts.image}` : "";
   const where = facts === undefined ? "" : facts === null ? ": (not stored on the daemon)" : `: ${facts.path}`;
   return `${length}${quoteTyped(ref.name)} (${ref.mimeType}, ${formatBytes(ref.size)}${image})${where}`;

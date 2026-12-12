@@ -25,6 +25,7 @@ import { appendFile, mkdir, readFile, readdir, rename, rm, rmdir, stat, writeFil
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { ATTACHMENT_ID, decodeChunk, readAttachmentRef, sniffImageType, storedFileName, type AttachmentKind, type AttachmentRef } from "../../shared/attachments";
+import { wavDurationMs } from "../../shared/pcm";
 
 export const UNSUBMITTED_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 export const SUBMITTED_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
@@ -92,6 +93,12 @@ export interface StoredMeta {
   size: number;
   kind: AttachmentKind;
   durationMs?: number;
+  /**
+   * Where `durationMs` comes from: `daemon` when the daemon measured it (a WAV file's bytes, the
+   * audio voice typing streamed), else the device's word (an `.m4a` or `.webm` file, which the
+   * daemon cannot read), and the answer says so.
+   */
+  durationFrom?: "daemon" | "device";
   /** A `VoiceInput` recording's words, as Paseo's speech recognition heard them (voice typing). */
   transcript?: string;
   /** The file's name in its folder. */
@@ -284,7 +291,7 @@ export class AttachmentStore {
       mimeType: input.mimeType,
       size: input.size,
       kind: input.kind,
-      ...(input.durationMs !== undefined ? { durationMs: input.durationMs } : {}),
+      ...(await this.lengthOf(input, join(upload.dir, file))),
       file,
       createdAt: new Date(this.now()).toISOString(),
     };
@@ -313,7 +320,8 @@ export class AttachmentStore {
       mimeType: input.mimeType,
       size: bytes.length,
       kind: input.kind,
-      ...(input.durationMs !== undefined ? { durationMs: input.durationMs } : {}),
+      // The daemon side made this file from the audio it received, and measured it.
+      ...(input.durationMs !== undefined ? { durationMs: input.durationMs, durationFrom: "daemon" as const } : {}),
       ...(typeof transcript === "string" ? { transcript } : {}),
       file,
       createdAt: new Date(this.now()).toISOString(),
@@ -416,6 +424,20 @@ export class AttachmentStore {
       await removeIfEmpty(agentDir);
     }
     return removed;
+  }
+
+  /**
+   * A recording's length: read from a WAV file's own bytes (the device's number is ignored; a WAV
+   * it cannot read has none), else the device's word, marked as such.
+   */
+  private async lengthOf(input: BeginInput, path: string): Promise<Pick<StoredMeta, "durationMs" | "durationFrom">> {
+    if (input.kind !== "audio") return {};
+    if (/^audio\/(x-)?wave?$/.test(input.mimeType)) {
+      const bytes = await readFile(path).catch(() => null);
+      const durationMs = bytes ? wavDurationMs(bytes.subarray(0, 4096), bytes.length) : null;
+      return durationMs === null ? {} : { durationMs, durationFrom: "daemon" };
+    }
+    return input.durationMs !== undefined ? { durationMs: input.durationMs, durationFrom: "device" } : {};
   }
 
   private async abort(upload: Upload): Promise<void> {

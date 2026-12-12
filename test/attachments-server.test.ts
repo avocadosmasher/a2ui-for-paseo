@@ -249,7 +249,7 @@ describe("a submit with attachments", () => {
     expect(sent.text).toContain(ATTACHMENT_LEGEND);
     expect(sent.text).toContain(`- Screenshots: 1 file\n    - "shot.png" (image/png, 12 B; image 1): ${resolve(root, "uploads", AGENT_ID, "s", shot.id, "shot.png")}`);
     expect(sent.text).toContain(`- Documents: 1 file\n    - "spec, v2.pdf" (application/pdf, 4 B): ${resolve(root, "uploads", AGENT_ID, "s", pdf.id, "spec_v2.pdf")}`);
-    expect(sent.text).toContain(`- Voice note: voice recording 0:42 "voice.m4a" (audio/mp4, 4 B): ${path(voice)}`);
+    expect(sent.text).toContain(`- Voice note: voice recording 0:42 (length as the device reported it) "voice.m4a" (audio/mp4, 4 B): ${path(voice)}`);
     // The action names the references, never bytes.
     expect(sent.text).toContain(`"pics":[{"id":"${shot.id}","name":"shot.png","mimeType":"image/png","size":12,"kind":"image"}]`);
     expect(sent.options).toEqual({ activeTurnBehavior: "queue", images: [{ data: "iVBORw0KGgoBAgME", mimeType: "image/png" }] });

@@ -183,3 +183,36 @@ export function pcmToWav(parts: readonly Uint8Array[], rate: number = PCM_RATE):
   }
   return out;
 }
+
+function readUint(bytes: Uint8Array, at: number, size: 2 | 4): number {
+  let value = 0;
+  for (let i = size - 1; i >= 0; i -= 1) value = value * 256 + bytes[at + i]!;
+  return value;
+}
+
+function readText(bytes: Uint8Array, at: number): string {
+  return String.fromCharCode(bytes[at]!, bytes[at + 1]!, bytes[at + 2]!, bytes[at + 3]!);
+}
+
+/**
+ * The length of a WAV file from its own bytes: the `fmt ` chunk's bytes per second and the size
+ * of the `data` chunk (at most what the file holds), in whole milliseconds. `head` is the start
+ * of the file (the chunks before `data`; a few KB is plenty), `fileSize` its whole size. Null
+ * when the bytes are not a WAV file this can read.
+ */
+export function wavDurationMs(head: Uint8Array, fileSize: number): number | null {
+  if (head.length < 12 || readText(head, 0) !== "RIFF" || readText(head, 8) !== "WAVE") return null;
+  let byteRate = 0;
+  for (let at = 12; at + 8 <= head.length; ) {
+    const id = readText(head, at);
+    const size = readUint(head, at + 4, 4);
+    if (id === "fmt " && at + 20 <= head.length) byteRate = readUint(head, at + 16, 4);
+    if (id === "data") {
+      if (byteRate <= 0) return null;
+      const data = Math.max(0, Math.min(size, fileSize - (at + 8)));
+      return Math.round((data * 1000) / byteRate);
+    }
+    at += 8 + size + (size % 2);
+  }
+  return null;
+}

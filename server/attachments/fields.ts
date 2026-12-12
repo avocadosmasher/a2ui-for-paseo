@@ -91,7 +91,7 @@ export async function prepareAttachments(
         return refusal("attachment_size", `"${stored.ref.name}" is larger than "${field.name}" allows (${formatBytes(limits.maxBytes)}).`, stored.ref.name);
       }
       if (facts.has(stored.ref.id)) continue;
-      const entry: AttachmentFacts = { path: stored.path, stored: stored.ref };
+      const entry: AttachmentFacts = { path: stored.path, stored: stored.ref, ...(stored.ref.durationMs !== undefined && stored.meta.durationFrom !== "daemon" ? { lengthFromDevice: true } : {}) };
       if (!field.voice && stored.ref.kind === "image" && PROMPT_IMAGE_TYPES.includes(stored.ref.mimeType) && images.length < MAX_PROMPT_IMAGES) {
         const image = await files!.imageData(stored).catch(() => null);
         if (image) {

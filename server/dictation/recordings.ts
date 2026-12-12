@@ -6,13 +6,12 @@
  * recording starts and again when it is saved (the form may have been submitted meanwhile).
  */
 import { isVoiceInput } from "../../shared/a2ui/catalogs";
-import { MAX_SURFACE_BYTES, voiceRefusal, type AttachmentRef } from "../../shared/attachments";
-import type { DictationProblem } from "../../shared/dictation";
+import { MAX_SURFACE_BYTES, voiceRefusal, voiceSeconds, type AttachmentRef } from "../../shared/attachments";
 import { AttachmentError, type AttachmentStore } from "../attachments/store";
 import type { PaseoApi } from "../surfaces/record";
 import type { SurfaceStore } from "../surfaces/store";
 import { DictationFailure } from "./engine";
-import type { RecordingSink, VoiceTarget } from "./sessions";
+import type { RecordingCheck, RecordingSink, VoiceTarget } from "./sessions";
 
 /** `voice-2026-12-12-153012.wav`, from this computer's clock. */
 export function recordingName(at: Date): string {
@@ -21,20 +20,21 @@ export function recordingName(at: Date): string {
 }
 
 export function recordingSink(surfaces: SurfaceStore, paseo: PaseoApi, files: AttachmentStore): RecordingSink {
-  const check = (target: VoiceTarget): Promise<DictationProblem | null> =>
-    surfaces.run(paseo, target.agentId, async (agent): Promise<DictationProblem | null> => {
+  const check = (target: VoiceTarget): Promise<RecordingCheck> =>
+    surfaces.run(paseo, target.agentId, async (agent): Promise<RecordingCheck> => {
       const record = agent.surfaces.get(target.surfaceId);
-      if (!record) return { reason: "not_stored", detail: "This form no longer exists." };
-      if (record.status !== "open") return { reason: "not_stored", detail: "This form was submitted." };
+      if (!record) return { ok: false, problem: { reason: "not_stored", detail: "This form no longer exists." } };
+      if (record.status !== "open") return { ok: false, problem: { reason: "not_stored", detail: "This form was submitted." } };
       const component = record.state.components[target.componentId];
-      if (!component || !isVoiceInput(component, record.state.catalogId)) return { reason: "not_stored", detail: "This form has no such voice field (the agent may have changed it)." };
-      return null;
+      if (!component || !isVoiceInput(component, record.state.catalogId)) return { ok: false, problem: { reason: "not_stored", detail: "This form has no such voice field (the agent may have changed it)." } };
+      // The length the form allows, read here: the device's `maxSeconds` is not trusted.
+      return { ok: true, maxSeconds: voiceSeconds(component) };
     });
   return {
     check,
     async save(target, wav, durationMs, transcript): Promise<AttachmentRef> {
-      const refused = await check(target);
-      if (refused) throw new DictationFailure(refused);
+      const checked = await check(target);
+      if (!checked.ok) throw new DictationFailure(checked.problem);
       const tooBig = voiceRefusal({ mimeType: "audio/wav", size: wav.length });
       if (tooBig) throw new DictationFailure({ reason: "not_stored", detail: "The recording is larger than a voice field takes." });
       try {
