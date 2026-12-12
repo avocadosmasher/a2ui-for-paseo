@@ -158,6 +158,15 @@ async function settled(sessions: DictationSessions, id: string): Promise<Dictati
 
 const PLACE = { agentId: AGENT_ID, surfaceId: "s", path: "/memo" };
 
+/** Whether a stored file was deleted (the held one's file goes after the combined one is published). */
+async function gone(files: AttachmentStore, id: string): Promise<boolean> {
+  for (let i = 0; i < 200; i += 1) {
+    if ((await files.lookup(AGENT_ID, "s", id)) === null) return true;
+    await new Promise<void>((resolve) => setTimeout(() => resolve(), 5));
+  }
+  return false;
+}
+
 async function voiceForm(maxSeconds: number, finals: string[]) {
   const fake = fakePaseo();
   const app = fake.connect();
@@ -212,7 +221,7 @@ describe("the daemon side continues a recording", () => {
     const stored = await t.files.lookup(AGENT_ID, "s", done.ref!.id);
     const bytes = await readFile(stored!.path);
     expect([bytes[44], bytes[44 + 16_000], bytes[44 + 32_000]]).toEqual([1, 2, 3]);
-    expect(await t.files.lookup(AGENT_ID, "s", held.ref!.id)).toBeNull();
+    expect(await gone(t.files, held.ref!.id)).toBe(true);
     expect(t.sessions.heldOf(AGENT_ID, "s")).toEqual([]);
   });
 
@@ -224,7 +233,7 @@ describe("the daemon side continues a recording", () => {
     const again = await record(t.sessions, NEXT, [2], { hold: true });
     expect(again).toMatchObject({ state: "held", text: "one two", durationMs: 1000, ref: { durationMs: 1000 } });
     expect(t.sessions.heldOf(AGENT_ID, "s").map((entry) => entry.sessionId)).toEqual([NEXT]);
-    expect(await t.files.lookup(AGENT_ID, "s", first.ref!.id)).toBeNull();
+    expect(await gone(t.files, first.ref!.id)).toBe(true);
   });
 
   it("a continuation that brings nothing, fails or is cancelled leaves the held one as it was", async () => {
