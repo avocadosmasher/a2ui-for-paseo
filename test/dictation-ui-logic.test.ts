@@ -26,10 +26,10 @@ describe("which fields can be dictated into", () => {
 
 describe("the microphone button", () => {
   it("starts when idle, stops while listening, waits while the words are recognized", () => {
-    expect(micButton(DICTATION_IDLE, false)).toEqual({ icon: "Mic", label: "dictation.start", hint: "dictation.startHint", disabled: false, action: "start" });
+    expect(micButton(DICTATION_IDLE, false)).toEqual({ icon: "Mic", label: "voiceTyping.start", hint: "voiceTyping.startHint", disabled: false, action: "start" });
     expect(micButton(run({ type: "start" }), false)).toMatchObject({ icon: "Mic", disabled: true, action: "none" });
-    expect(micButton(run({ type: "start" }, { type: "started" }), false)).toEqual({ icon: "Square", label: "dictation.stop", hint: "dictation.stopHint", disabled: false, action: "stop" });
-    expect(micButton(run({ type: "start" }, { type: "started" }, { type: "stop" }), false)).toMatchObject({ icon: "LoaderCircle", label: "dictation.working", disabled: true });
+    expect(micButton(run({ type: "start" }, { type: "started" }), false)).toEqual({ icon: "Square", label: "voiceTyping.stop", hint: "voiceTyping.stopHint", disabled: false, action: "stop" });
+    expect(micButton(run({ type: "start" }, { type: "started" }, { type: "stop" }), false)).toMatchObject({ icon: "LoaderCircle", label: "voiceTyping.working", disabled: true });
     expect(micButton(run({ type: "start" }, { type: "refused", problem: { reason: "failed" } }), false)).toMatchObject({ icon: "Mic", action: "start", disabled: false });
   });
 
@@ -41,27 +41,27 @@ describe("the microphone button", () => {
 describe("the line under the field", () => {
   it("shows the clock while listening, then what was heard", () => {
     const listening = run({ type: "start" }, { type: "started" });
-    expect(dictationLine(listening, 4200, 300)).toEqual({ message: { key: "dictation.listening", values: { clock: "0:04 / 5:00" } }, danger: false });
-    expect(dictationLine(dictationStep(listening, { type: "partial", text: "ship it" }), 16_000, 300)).toEqual({ message: { key: "dictation.heard", values: { clock: "0:16 / 5:00", text: "ship it" } }, danger: false });
+    expect(dictationLine(listening, 4200, 300)).toEqual({ message: { key: "voiceTyping.listening", values: { clock: "0:04 / 5:00" } }, danger: false });
+    expect(dictationLine(dictationStep(listening, { type: "partial", text: "ship it" }), 16_000, 300)).toEqual({ message: { key: "voiceTyping.heard", values: { clock: "0:16 / 5:00", text: "ship it" } }, danger: false });
   });
 
   it("says when the words are being recognized, and nothing when it is done", () => {
-    expect(dictationLine(run({ type: "start" }, { type: "started" }, { type: "stop" }), 0, 300)?.message.key).toBe("dictation.transcribing");
-    expect(dictationLine(run({ type: "start" }, { type: "started" }, { type: "stop" }, { type: "sent" }), 0, 300)?.message.key).toBe("dictation.transcribing");
+    expect(dictationLine(run({ type: "start" }, { type: "started" }, { type: "stop" }), 0, 300)?.message.key).toBe("voiceTyping.transcribing");
+    expect(dictationLine(run({ type: "start" }, { type: "started" }, { type: "stop" }, { type: "sent" }), 0, 300)?.message.key).toBe("voiceTyping.transcribing");
     expect(dictationLine(run({ type: "start" }, { type: "started" }, { type: "final", text: "x" }), 0, 300)).toBeNull();
     expect(dictationLine(DICTATION_IDLE, 0, 300)).toBeNull();
   });
 
   it("says why it failed, in the danger colour; a recording saved without words is a note", () => {
     const failed = run({ type: "start" }, { type: "refused", problem: { reason: "models_missing", detail: "sense-voice-int8" } });
-    expect(dictationLine(failed, 0, 300)).toEqual({ message: { key: "dictation.reason.models_missing", values: { detail: "sense-voice-int8" } }, danger: true });
+    expect(dictationLine(failed, 0, 300)).toEqual({ message: { key: "voiceTyping.reason.models_missing", values: { detail: "sense-voice-int8" } }, danger: true });
     const saved = run({ type: "start" }, { type: "started" }, { type: "final", text: "", note: { reason: "no_transcript", detail: "timeout" } });
-    expect(dictationLine(saved, 0, 60)).toEqual({ message: { key: "dictation.reason.no_transcript", values: { detail: "timeout" } }, danger: false });
+    expect(dictationLine(saved, 0, 60)).toEqual({ message: { key: "voiceTyping.reason.no_transcript", values: { detail: "timeout" } }, danger: false });
   });
 
   it("words every reason, with the daemon's detail where there is one", () => {
     for (const reason of DICTATION_REASONS) {
-      expect(problemMessage({ reason }).key).toBe(`dictation.reason.${reason}`);
+      expect(problemMessage({ reason }).key).toBe(`voiceTyping.reason.${reason}`);
       expect(problemMessage({ reason, detail: "why" }).values).toEqual({ detail: "why" });
     }
     expect(problemMessage({ reason: "failed" }).values).toEqual({ detail: "" });

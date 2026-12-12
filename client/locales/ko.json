@@ -330,7 +330,7 @@
     "cannotPlay": "이 기기에서는 녹음을 재생할 수 없습니다.",
     "noneHere": "이 기기에서는 녹음할 수 없습니다. 대신 Paseo 메시지 입력창에서 녹음하세요."
   },
-  "dictation": {
+  "voiceTyping": {
     "start": "{{name}}에 음성 입력",
     "startHint": "말한 뒤 다시 누르세요. 말한 내용이 커서 위치에 들어갑니다.",
     "stop": "음성 입력 멈추기",
@@ -355,7 +355,8 @@
       "no_transcript": "녹음은 저장했지만 음성 인식에 실패해 받아쓴 내용이 없습니다. {{detail}}",
       "not_stored": "녹음을 저장하지 못했습니다. {{detail}}",
       "no_session": "인식 결과가 돌아오기 전에 이 음성 입력이 끝났습니다. 다시 시도하세요. {{detail}}"
-    }
+    },
+    "transcript": "받아쓴 내용: {{text}}"
   },
   "time": {
     "hourCycle": "12",

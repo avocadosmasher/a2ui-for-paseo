@@ -20,9 +20,11 @@
 import { TextInput } from "@getpaseo/plugin/client/ui";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Platform, Pressable, Text, View, type TextInput as NativeTextInput } from "react-native";
+import { insertTranscript } from "../../shared/dictation";
 import { evaluateString, evaluateStringList } from "../../shared/eval/evaluate";
 import { useRenderContext } from "../renderer/context";
 import { FONT_BODY, MIN_TOUCH, leafMargin } from "../renderer/styles";
+import { fieldKeyOf } from "../state/dictation";
 import { otherEditorBridge } from "../state/other-editor-bridge";
 import { otherTextMemory } from "../state/other-text-memory";
 import { CHIP_GROUP_STYLE, ChoiceFilter, ChoiceLabel, NoMatches, OptionChip, OptionRow, choiceOptions, filterChoiceOptions } from "./ChoicePicker";
@@ -42,6 +44,8 @@ import {
   type OtherView,
   type Step,
 } from "./open-choice-logic";
+import { DictationLine, DictationListener, MicButton, useDictationWriter, useFieldDictation } from "./DictationButton";
+import { dictatable } from "./dictation-logic";
 import { PressField } from "./PressField";
 import { boundPath, CheckMessages, SafeIcon, useFailingChecks, useInputName, useQuestionTitle, useShownLabel } from "./shared";
 import { inlineFieldMode } from "./text-field-logic";
@@ -54,7 +58,7 @@ const PRESS = inlineFieldMode(Platform.OS) === "press";
 const MARKER_INDENT = 32;
 
 export function OpenChoicePickerComponent({ def, scope, a11y }: ComponentProps) {
-  const { theme, layout, t, locked, setValue, showAllErrors, touchedPaths, surfaceKey, revision, openEditor } = useRenderContext();
+  const { theme, layout, t, locked, setValue, showAllErrors, touchedPaths, surfaceKey, revision, openEditor, voiceTyping } = useRenderContext();
   const [filter, setFilter] = useState("");
   const single = def.variant !== "multipleSelection";
   const chips = def.displayStyle === "chips";
@@ -156,7 +160,23 @@ export function OpenChoicePickerComponent({ def, scope, a11y }: ComponentProps) 
     return otherEditorBridge.register(surfaceKey, path, { write: (text) => bridge.current(text) });
   }, [surfaceKey, path]);
 
-  const editable = !disabled && view.active;
+  // Voice typing into the free-text row (renderer behaviour): a microphone button on the web,
+  // the docked editor's on a phone. The row is selected first, as pressing its box does; while
+  // the dictation runs the box is read-only, and the words go in at its caret (or at the end).
+  const fieldKey = path === null ? null : fieldKeyOf(surfaceKey, path);
+  const dictation = useFieldDictation(fieldKey);
+  const micShown = !PRESS && fieldKey !== null && dictatable({ variant: "other", available: voiceTyping?.available ?? false, capable: true, editable: !disabled });
+  const caret = useRef<{ start: number; end: number } | null>(null);
+  useDictationWriter(fieldKey, "inline", (spoken) => {
+    if (disabled || path === null) return false;
+    selectRow();
+    const next = insertTranscript(latest.current.text, PRESS ? null : caret.current, spoken, true);
+    caret.current = { start: next.caret, end: next.caret };
+    apply(typeOther(latest.current, selectedNow.current, optionValues, single, next.text));
+    return true;
+  });
+
+  const editable = !disabled && view.active && !dictation.active;
   const expandName = otherEditorName(name, otherLabel, t);
   const Option = chips ? OptionChip : OptionRow;
   const filtering = filter.trim() !== "";
@@ -217,6 +237,9 @@ export function OpenChoicePickerComponent({ def, scope, a11y }: ComponentProps) 
               // Stored exactly as the input reports it: rewriting the text of an input resets
               // an IME composition (a Korean syllable loses its final consonant).
               onChangeText={(text) => apply(typeOther(latest.current, selectedNow.current, optionValues, single, text))}
+              onSelectionChange={(event) => {
+                caret.current = event.nativeEvent.selection;
+              }}
               editable={editable}
               placeholder={t("choice.otherPlaceholder")}
               placeholderTextColor={theme.colors.foregroundMuted}
@@ -228,8 +251,8 @@ export function OpenChoicePickerComponent({ def, scope, a11y }: ComponentProps) 
               style={{
                 minHeight: MIN_TOUCH,
                 paddingLeft: 12,
-                // The right padding keeps the text clear of the expand button.
-                paddingRight: MIN_TOUCH,
+                // The right padding keeps the text clear of the expand (and microphone) button.
+                paddingRight: micShown ? 2 * MIN_TOUCH : MIN_TOUCH,
                 paddingVertical: 8,
                 borderRadius: 8,
                 borderWidth: 1,
@@ -243,6 +266,11 @@ export function OpenChoicePickerComponent({ def, scope, a11y }: ComponentProps) 
           </View>
         </Pressable>
         )}
+        {micShown && fieldKey !== null ? (
+          <View style={{ position: "absolute", top: 0, right: MIN_TOUCH }}>
+            <MicButton fieldKey={fieldKey} name={t("choice.otherInput", { name: otherLabel })} role="inline" />
+          </View>
+        ) : null}
         {/* Like the expand button of a TextField: 44 pt at the right end of the box, also on a submitted form (read-only). */}
         <Pressable
           accessibilityRole="button"
@@ -277,6 +305,8 @@ export function OpenChoicePickerComponent({ def, scope, a11y }: ComponentProps) 
           />
         </Pressable>
       </View>
+      {fieldKey !== null ? <DictationLine fieldKey={fieldKey} /> : null}
+      {fieldKey !== null ? <DictationListener fieldKey={fieldKey} /> : null}
       <CheckMessages failures={failures} visible={showAllErrors || (path !== null && touchedPaths.has(path))} />
     </View>
   );

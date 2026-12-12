@@ -46,7 +46,16 @@ export interface DictationTransport {
   cancel(input: { sessionId: string }): Promise<DictationRpcResult>;
 }
 
-/** Where a dictation was started: the inline field, the large editor (dock or page), a `VoiceInput`. */
+/**
+ * The key of a field's dictation: the form's key and the field's data path, the same key the
+ * upload registry uses for a `VoiceInput` (`<surfaceKey>\n<path>`), so every place that draws the
+ * field (inline, the docked editor, the page) finds the same dictation.
+ */
+export function fieldKeyOf(surfaceKey: string, path: string): string {
+  return `${surfaceKey}\n${path}`;
+}
+
+/** Where a dictation was started:the inline field, the large editor (dock or page), a `VoiceInput`. */
 export type DictationRole = "inline" | "editor" | "voice";
 /** Puts the final text into the field; false when it could not (then another writer may). */
 export type DictationWriter = (text: string) => boolean;
@@ -279,6 +288,14 @@ export class DictationController {
     this.step(session, { type: "cancel" });
     if (session.sender) this.tellCancel(session);
     await recorder?.cancel().catch(() => undefined);
+  }
+
+  /** Forgets a dictation that has ended (its line under the field goes). */
+  forget(key: string): void {
+    const session = this.sessions.get(key);
+    if (!session || isActive(session.view)) return;
+    this.sessions.delete(key);
+    this.changed();
   }
 
   /** A snapshot of the daemon side, from the field's subscription. */

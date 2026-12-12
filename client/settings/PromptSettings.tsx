@@ -11,6 +11,7 @@ import { promptSettings, type PromptFormatSetting, type SubAgentMode } from "../
 import type { MessageKey } from "../message";
 import { useT } from "../messages";
 import { TimePickerSettings } from "./TimePickerSettings";
+import { VoiceTypingSettings } from "./VoiceTypingSettings";
 
 /** The names of the two formats are names: the same in every language. */
 const FORMAT_OPTIONS: readonly { label: string; value: PromptFormatSetting }[] = [
@@ -102,12 +103,13 @@ function FormatControls({ settings, theme, layout }: { settings: ReadySettings }
   );
 }
 
-/** The screen: the prompt settings, then the time picker setting. */
+/** The screen: the prompt settings, the time picker setting, then voice typing. */
 export function PromptSettings(props: PluginSurfaceProps) {
   return (
     <>
       <PromptFormatSettings {...props} />
       <TimePickerSettings />
+      <VoiceTypingSettings muted={props.theme.colors.foregroundMuted} danger={props.theme.colors.statusDanger} />
     </>
   );
 }

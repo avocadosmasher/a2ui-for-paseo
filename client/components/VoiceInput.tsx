@@ -6,11 +6,17 @@
  * removing it writes null. A recording made on this device can be played here; other devices
  * show its length and size (the audio lives on the daemon).
  *
- * The recorder is the small interface of `../media/types.ts` (`VoiceRecorder`), so a backend
- * that streams raw audio for speech-to-text can replace the file recorder later without a
- * change here. Recording stops when the app goes to the background (the recording made so far
- * is kept): Paseo's own dictation uses the microphone with another engine, and two recorders
- * must not hold it at once. */
+ * The recorder is the small interface of `../media/types.ts` (`VoiceRecorder`). Recording stops
+ * when the app goes to the background (the recording made so far is kept): Paseo's own
+ * dictation uses the microphone with another engine, and two recorders must not hold it at once.
+ *
+ * With voice typing on (`../state/voice-typing.ts`), the recording is made by the raw-audio
+ * recorder (`PcmRecorder`) through the voice typing controller instead: the audio streams to
+ * Paseo's speech recognition while it is recorded, and the daemon side saves it as a WAV file
+ * with its transcript (no upload afterwards); the reference it hands back carries `transcript`
+ * and goes into the field like a finished upload. When voice typing cannot start (Paseo's
+ * dictation off, its model missing, the daemon unreachable), the field says why and records the
+ * file as before, without a transcript. */
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { AppState, Text, View } from "react-native";
 import { attachmentJson, formatDuration, readAttachmentRef, voiceRefusal, voiceSeconds } from "../../shared/attachments";
@@ -18,16 +24,19 @@ import { evaluateSafe, evaluateString } from "../../shared/eval/evaluate";
 import { createPlayer, createRecorder, mediaCapabilities } from "../media/sources";
 import type { AudioPlayback, VoiceRecorder } from "../media/types";
 import { msg, say, type Message } from "../message";
+import { dictation } from "../state/dictation-instance";
 import { useRenderContext, useSelectableText } from "../renderer/context";
 import { FONT_BODY, FONT_CAPTION, FONT_SMALL, leafMargin } from "../renderer/styles";
 import { subscribeUploads, uploads, uploadsVersion, type UploadTarget } from "../state/uploads";
 import { ActionButton, Detail, ProgressBar, SquareButton, Thumbnail } from "./attachment-parts";
 import { mediaErrorMessage, recordingClock, recordingDetail, recordingDone, refusalMessage, voicePhase } from "./attachment-logic";
+import { DictationLine, DictationListener, useFieldDictation } from "./DictationButton";
+import { problemMessage } from "./dictation-logic";
 import { boundPath, CheckMessages, useFailingChecks, useInputName, useShownLabel } from "./shared";
 import type { ComponentProps } from "./types";
 
 export function VoiceInputComponent({ def, scope, a11y }: ComponentProps) {
-  const { theme, layout, t, locked, setValue, showAllErrors, touchedPaths, surfaceKey, agentId, surfaceId, uploadTransport } = useRenderContext();
+  const { theme, layout, t, locked, setValue, showAllErrors, touchedPaths, surfaceKey, agentId, surfaceId, uploadTransport, voiceTyping } = useRenderContext();
   const selectable = useSelectableText();
   const label = def.label !== undefined ? evaluateString(def.label, scope).value : "";
   const shownName = useShownLabel(label);
@@ -56,6 +65,12 @@ export function VoiceInputComponent({ def, scope, a11y }: ComponentProps) {
   const targetRef = useRef(target);
   targetRef.current = target;
   const disabled = locked || target === null;
+  // A recording made with voice typing: its state lives in the controller, by this field's key.
+  const spoken = useFieldDictation(fieldKey);
+  const spokenListening = spoken.view.phase === "listening";
+  const spokenBusy = spoken.view.phase === "starting" || spoken.view.phase === "stopping" || spoken.view.phase === "transcribing";
+  const fieldKeyRef = useRef(fieldKey);
+  fieldKeyRef.current = fieldKey;
 
   /** Stops the recording and uploads it; works also after the field unmounted (the upload lives outside React). */
   const finish = async (mounted: boolean) => {
@@ -100,6 +115,7 @@ export function VoiceInputComponent({ def, scope, a11y }: ComponentProps) {
   useEffect(
     () => () => {
       if (recorder.current) void finish(false);
+      if (dictation.viewOf(fieldKeyRef.current).phase === "listening") void dictation.stop(fieldKeyRef.current);
       player.current?.playback.release();
       player.current = null;
     },
@@ -120,6 +136,22 @@ export function VoiceInputComponent({ def, scope, a11y }: ComponentProps) {
 
   const record = async () => {
     setNotice(null);
+    const destination = targetRef.current;
+    if (voiceTyping?.available && destination) {
+      const view = await dictation.start({
+        key: fieldKey,
+        role: "voice",
+        target: { kind: "voice", agentId, surfaceId, componentId: def.id, maxSeconds },
+        transport: voiceTyping.transport,
+        maxSeconds,
+      });
+      if (view.phase !== "failed" || !view.problem) return;
+      // The microphone itself failed: the file recorder would fail the same way (the line says why).
+      if (view.problem.reason === "microphone" || view.problem.reason === "busy" || view.problem.reason === "no_microphone") return;
+      // The reason goes into the notice; the line under the field is not drawn twice.
+      dictation.forget(fieldKey);
+      setNotice(msg("voiceTyping.voiceFallback", { reason: say(t, problemMessage(view.problem)) }));
+    }
     const created = createRecorder();
     if (!created) {
       setNotice(msg("attach.unavailable"));
@@ -167,7 +199,7 @@ export function VoiceInputComponent({ def, scope, a11y }: ComponentProps) {
     setTimeout(() => setPlaying(false), Math.max(1000, ref.durationMs ?? 0));
   };
 
-  const phase = voicePhase({ recording, asking, upload, value });
+  const phase = voicePhase({ recording: recording || spokenListening, asking: asking || spokenBusy, upload, value });
   const showErrors = showAllErrors || (path !== null && touchedPaths.has(path));
   const muted = { color: theme.colors.foregroundMuted, fontSize: FONT_SMALL };
 
@@ -186,6 +218,7 @@ export function VoiceInputComponent({ def, scope, a11y }: ComponentProps) {
               {t("voice.recording")}
             </Text>
             <Detail text={say(t, recordingDetail(ref))} theme={theme} selectable={selectable} />
+            {ref.transcript !== undefined && ref.transcript !== "" ? <Detail text={t("voiceTyping.transcript", { text: ref.transcript })} theme={theme} selectable={selectable} /> : null}
           </View>
           {localUri && caps.play ? <SquareButton icon={playing ? "Pause" : "Play"} label={t(playing ? "voice.pause" : "voice.play")} onPress={togglePlay} theme={theme} /> : null}
           <SquareButton
@@ -217,6 +250,11 @@ export function VoiceInputComponent({ def, scope, a11y }: ComponentProps) {
         <Text selectable={selectable} style={muted}>
           {t("voice.noneHere")}
         </Text>
+      ) : phase === "recording" && spokenListening ? (
+        // Voice typing: the line under the button has the clock and what was heard so far.
+        <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 12 }}>
+          <ActionButton icon="Square" label={t("voice.stop")} onPress={() => void dictation.stop(fieldKey)} theme={theme} primary />
+        </View>
       ) : phase === "recording" ? (
         <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 12 }}>
           <ActionButton icon="Square" label={t("voice.stop")} onPress={() => void finish(true)} theme={theme} primary />
@@ -238,6 +276,8 @@ export function VoiceInputComponent({ def, scope, a11y }: ComponentProps) {
           </Text>
         </View>
       )}
+      <DictationLine fieldKey={fieldKey} maxSeconds={maxSeconds} />
+      <DictationListener fieldKey={fieldKey} />
       {notice ? (
         <Text selectable={selectable} accessibilityLiveRegion="polite" style={{ color: theme.colors.statusDanger, fontSize: FONT_SMALL }}>
           {say(t, notice)}

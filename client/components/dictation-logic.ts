@@ -29,33 +29,33 @@ export interface MicButton {
 export function micButton(view: DictationView, elsewhere: boolean): MicButton {
   switch (view.phase) {
     case "starting":
-      return { icon: "Mic", label: "dictation.start", hint: "dictation.startHint", disabled: true, action: "none" };
+      return { icon: "Mic", label: "voiceTyping.start", hint: "voiceTyping.startHint", disabled: true, action: "none" };
     case "listening":
-      return { icon: "Square", label: "dictation.stop", hint: "dictation.stopHint", disabled: false, action: "stop" };
+      return { icon: "Square", label: "voiceTyping.stop", hint: "voiceTyping.stopHint", disabled: false, action: "stop" };
     case "stopping":
     case "transcribing":
-      return { icon: "LoaderCircle", label: "dictation.working", hint: "dictation.stopHint", disabled: true, action: "none" };
+      return { icon: "LoaderCircle", label: "voiceTyping.working", hint: "voiceTyping.stopHint", disabled: true, action: "none" };
     default:
       return elsewhere
-        ? { icon: "Mic", label: "dictation.start", hint: "dictation.elsewhere", disabled: true, action: "none" }
-        : { icon: "Mic", label: "dictation.start", hint: "dictation.startHint", disabled: false, action: "start" };
+        ? { icon: "Mic", label: "voiceTyping.start", hint: "voiceTyping.elsewhere", disabled: true, action: "none" }
+        : { icon: "Mic", label: "voiceTyping.start", hint: "voiceTyping.startHint", disabled: false, action: "start" };
   }
 }
 
 const REASON_KEYS: Record<DictationReason, MessageKey> = {
-  disabled: "dictation.reason.disabled",
-  unavailable: "dictation.reason.unavailable",
-  models_missing: "dictation.reason.models_missing",
-  model_downloading: "dictation.reason.model_downloading",
-  daemon: "dictation.reason.daemon",
-  microphone: "dictation.reason.microphone",
-  no_microphone: "dictation.reason.no_microphone",
-  busy: "dictation.reason.busy",
-  failed: "dictation.reason.failed",
-  empty: "dictation.reason.empty",
-  no_transcript: "dictation.reason.no_transcript",
-  not_stored: "dictation.reason.not_stored",
-  no_session: "dictation.reason.no_session",
+  disabled: "voiceTyping.reason.disabled",
+  unavailable: "voiceTyping.reason.unavailable",
+  models_missing: "voiceTyping.reason.models_missing",
+  model_downloading: "voiceTyping.reason.model_downloading",
+  daemon: "voiceTyping.reason.daemon",
+  microphone: "voiceTyping.reason.microphone",
+  no_microphone: "voiceTyping.reason.no_microphone",
+  busy: "voiceTyping.reason.busy",
+  failed: "voiceTyping.reason.failed",
+  empty: "voiceTyping.reason.empty",
+  no_transcript: "voiceTyping.reason.no_transcript",
+  not_stored: "voiceTyping.reason.not_stored",
+  no_session: "voiceTyping.reason.no_session",
 };
 
 /** A reason in the app's language; `detail` is the daemon's own text (or a model id), shown as it is. */
@@ -68,10 +68,10 @@ export function dictationLine(view: DictationView, elapsedMs: number, maxSeconds
   const clock = recordingClock(elapsedMs, maxSeconds);
   switch (view.phase) {
     case "listening":
-      return view.partial ? { message: msg("dictation.heard", { clock, text: view.partial }), danger: false } : { message: msg("dictation.listening", { clock }), danger: false };
+      return view.partial ? { message: msg("voiceTyping.heard", { clock, text: view.partial }), danger: false } : { message: msg("voiceTyping.listening", { clock }), danger: false };
     case "stopping":
     case "transcribing":
-      return { message: msg("dictation.transcribing"), danger: false };
+      return { message: msg("voiceTyping.transcribing"), danger: false };
     case "failed":
       return view.problem ? { message: problemMessage(view.problem), danger: true } : null;
     case "done":

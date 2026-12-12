@@ -71,6 +71,7 @@ import {
 } from "react-native";
 import { CHECKS_KEY } from "../../shared/a2ui/spec";
 import { displayText } from "../../shared/changes/display";
+import { insertTranscript } from "../../shared/dictation";
 import { matchesHash } from "../../shared/changes/hash";
 import { nodeKey } from "../../shared/changes/keys";
 import { evaluateSafe, evaluateString, evaluateStringList } from "../../shared/eval/evaluate";
@@ -78,6 +79,8 @@ import { renderLabel, renderShown } from "../../shared/i18n/render";
 import { LABEL_SEPARATOR, type Shown } from "../../shared/i18n/text";
 import { shownChecks } from "../components/check-text";
 import { echoedOtherText, otherEditorName, otherRowLabel, writeOtherText } from "../components/open-choice-logic";
+import { DictationLine, MicButton, useDictationWriter, useFieldDictation } from "../components/DictationButton";
+import { dictatable } from "../components/dictation-logic";
 import { FieldFooter, SafeIcon } from "../components/shared";
 import {
   counterOf,
@@ -115,6 +118,7 @@ import {
   type FieldInfo,
   type KeyboardInset,
 } from "../components/text-field-logic";
+import { fieldKeyOf } from "../state/dictation";
 import { otherEditorBridge } from "../state/other-editor-bridge";
 import type { FieldEditorState } from "../state/useFieldEditor";
 import { RenderContext, useRenderContext, type RenderContextValue } from "./context";
@@ -243,7 +247,7 @@ function EditorBody({
   dock?: boolean;
   inputRef?: RefObject<NativeTextInput | null>;
 }) {
-  const { theme, layout, t, stored, surfaceKey, setValue, showAllErrors, touchedPaths, review, unsavedPaths, resolveConflict, reviewBusy, locked } = useRenderContext();
+  const { theme, layout, t, stored, surfaceKey, setValue, showAllErrors, touchedPaths, review, unsavedPaths, resolveConflict, reviewBusy, locked, voiceTyping } = useRenderContext();
   const dimensions = useWindowDimensions();
   const bounds = editorInputBounds(dimensions.height, useKeyboardHeight());
   const phoneKeyboard = usePhoneKeyboardHeight();
@@ -337,6 +341,26 @@ function EditorBody({
     if (kept !== next) setMounted((previous) => ({ key: previous.key + 1, text: kept }));
   };
 
+  // Voice typing (renderer behaviour): a microphone button beside the input, in the dock as on the
+  // page and in the dialog. While a dictation runs the input is read-only, so the words are the
+  // only writer; they go in at the caret through the same path as typing (echo, writes, the
+  // free-text row's bridge), and the input is mounted again with the new text.
+  const fieldKey = session.path === null ? null : fieldKeyOf(surfaceKey, session.path);
+  const dictation = useFieldDictation(fieldKey);
+  const micShown =
+    fieldKey !== null && dictatable({ variant: session.other ? "other" : variant, available: voiceTyping?.available ?? false, capable: true, editable: view.editable });
+  const caret = useRef<{ start: number; end: number } | null>(null);
+  useDictationWriter(fieldKey, "editor", (spoken) => {
+    if (!view.editable || session.path === null) return false;
+    const current = echo.current ?? startEditorEcho(modelText);
+    const next = insertTranscript(current.shown, caret.current, spoken, session.singleLine);
+    caret.current = { start: next.caret, end: next.caret };
+    onChangeText(next.text);
+    setMounted((previous) => ({ key: previous.key + 1, text: next.text }));
+    return true;
+  });
+  const mic = micShown && fieldKey !== null ? <MicButton fieldKey={fieldKey} name={fullName} role="editor" /> : null;
+
   // The read-only text's scroller: the SDK's in the host's dialog, React Native's on the page
   // (a native `Modal` has no sheet to share a drag with).
   const ReadScroller = page ? PageScrollView : ScrollView;
@@ -427,6 +451,10 @@ function EditorBody({
           ref={inputRef}
           defaultValue={mounted.text}
           onChangeText={onChangeText}
+          onSelectionChange={(event) => {
+            caret.current = event.nativeEvent.selection;
+          }}
+          editable={!dictation.active}
           placeholder={placeholder}
           placeholderTextColor={theme.colors.foregroundMuted}
           accessibilityLabel={fullName}
@@ -451,6 +479,8 @@ function EditorBody({
             },
           ]}
         />
+        {/* The dock's microphone sits between the input and "Done". */}
+        {dock ? mic : null}
         </DockRow>
       ) : (
         // Read-only: plain selectable text in a scroller, so a long answer can be read and copied.
@@ -465,6 +495,15 @@ function EditorBody({
         </ReadScroller>
       )}
 
+      {fieldKey !== null && view.editable ? (
+        // The dock has its button beside the input; the page and the dialog have it here, with the line.
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+          {dock ? null : mic}
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <DictationLine fieldKey={fieldKey} />
+          </View>
+        </View>
+      ) : null}
       <FieldFooter failures={failures} showErrors={showErrors} counter={counter} />
 
       {dock ? (

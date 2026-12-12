@@ -330,7 +330,7 @@
     "cannotPlay": "The recording cannot be played here.",
     "noneHere": "Recording is not available on this device. Record it in Paseo's message box instead."
   },
-  "dictation": {
+  "voiceTyping": {
     "start": "Voice typing in {{name}}",
     "startHint": "Speak, then press again. Your words go in at the cursor.",
     "stop": "Stop voice typing",
@@ -355,7 +355,8 @@
       "no_transcript": "The recording was saved without its words: speech recognition failed. {{detail}}",
       "not_stored": "The recording could not be saved. {{detail}}",
       "no_session": "This voice typing session ended before its words came back. Try again. {{detail}}"
-    }
+    },
+    "transcript": "Transcript: {{text}}"
   },
   "time": {
     "hourCycle": "12",

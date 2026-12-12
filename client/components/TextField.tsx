@@ -17,9 +17,13 @@ import { TextInput } from "@getpaseo/plugin/client/ui";
 import { useMemo, useRef } from "react";
 import { Platform, Pressable, Text, View } from "react-native";
 import { CHECKS_KEY } from "../../shared/a2ui/spec";
+import { insertTranscript } from "../../shared/dictation";
 import { evaluateSafe, evaluateString } from "../../shared/eval/evaluate";
 import { useRenderContext, useSelectableText } from "../renderer/context";
+import { fieldKeyOf } from "../state/dictation";
 import { FONT_BODY, FONT_CAPTION, MIN_TOUCH, leafMargin } from "../renderer/styles";
+import { DictationLine, DictationListener, MicButton, useDictationWriter, useFieldDictation } from "./DictationButton";
+import { dictatable } from "./dictation-logic";
 import { PressField } from "./PressField";
 import { boundPath, CheckMessages, FieldFooter, SafeIcon, useFailingChecks, useInputName, useShownLabel } from "./shared";
 import {
@@ -114,7 +118,7 @@ function FixedTextField({ def, scope, a11y, variant }: ComponentProps & { varian
 
 /** `shortText` and `longText`. */
 function GrowingTextField({ def, scope, a11y, variant }: ComponentProps & { variant: GrowingVariant }) {
-  const { theme, layout, t, locked, setValue, showAllErrors, touchedPaths, openEditor } = useRenderContext();
+  const { theme, layout, t, locked, setValue, showAllErrors, touchedPaths, openEditor, surfaceKey, voiceTyping } = useRenderContext();
   const label = evaluateString(def.label, scope).value;
   const value = evaluateString(def.value, scope).value;
   const placeholder = def.placeholder !== undefined ? evaluateString(def.placeholder, scope).value : undefined;
@@ -135,6 +139,24 @@ function GrowingTextField({ def, scope, a11y, variant }: ComponentProps & { vari
   // The text of the last edit, also when two edits arrive before the next render.
   const latest = useRef(value);
   latest.current = value;
+
+  // Voice typing (renderer behaviour): a microphone button on the web; on a phone it is in the
+  // docked editor. While a dictation of this field runs, the field is read-only, so the words are
+  // the only writer; they go in at the caret (on a phone, at the end).
+  const fieldKey = path === null ? null : fieldKeyOf(surfaceKey, path);
+  const dictation = useFieldDictation(fieldKey);
+  const micShown = !PRESS && fieldKey !== null && dictatable({ variant, available: voiceTyping?.available ?? false, capable: true, editable });
+  const selection = useRef<{ start: number; end: number } | null>(null);
+  useDictationWriter(fieldKey, "inline", (spoken) => {
+    if (!path || !editable) return false;
+    const next = insertTranscript(latest.current, PRESS ? null : selection.current, spoken, singleLine);
+    latest.current = next.text;
+    selection.current = { start: next.caret, end: next.caret };
+    setValue(path, next.text);
+    return true;
+  });
+  const typeable = editable && !dictation.active;
+
   const onChangeText = (text: string) => {
     if (!path) return;
     // The text is stored exactly as the input reports it, on every change. Only an edit
@@ -153,7 +175,7 @@ function GrowingTextField({ def, scope, a11y, variant }: ComponentProps & { vari
     paddingTop: TEXT_PADDING_VERTICAL,
     paddingBottom: TEXT_PADDING_VERTICAL,
     paddingLeft: 12,
-    paddingRight: MIN_TOUCH,
+    paddingRight: micShown ? 2 * MIN_TOUCH : MIN_TOUCH,
   };
 
   return (
@@ -204,7 +226,10 @@ function GrowingTextField({ def, scope, a11y, variant }: ComponentProps & { vari
           <TextInput
             value={value}
             onChangeText={onChangeText}
-            editable={editable}
+            onSelectionChange={(event) => {
+              selection.current = event.nativeEvent.selection;
+            }}
+            editable={typeable}
             placeholder={placeholder}
             placeholderTextColor={theme.colors.foregroundMuted}
             accessibilityLabel={name}
@@ -224,6 +249,11 @@ function GrowingTextField({ def, scope, a11y, variant }: ComponentProps & { vari
           />
         </View>
         )}
+        {micShown && fieldKey !== null ? (
+          <View style={{ position: "absolute", top: 0, right: MIN_TOUCH }}>
+            <MicButton fieldKey={fieldKey} name={name} role="inline" />
+          </View>
+        ) : null}
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={t(editable ? "field.expand" : "field.read", { name: name || t("field.unnamed") })}
@@ -253,6 +283,8 @@ function GrowingTextField({ def, scope, a11y, variant }: ComponentProps & { vari
           />
         </Pressable>
       </View>
+      {fieldKey !== null ? <DictationLine fieldKey={fieldKey} /> : null}
+      {fieldKey !== null ? <DictationListener fieldKey={fieldKey} /> : null}
       <FieldFooter failures={failures} showErrors={showErrors} counter={counter} />
     </View>
   );
