@@ -26,6 +26,10 @@
  * waiting for the words), the recording goes to `keep` (an upload through `attachment.*`)
  * without its words, and the line says why (`salvaged`).
  *
+ * Stopping a dictation into a text field holds it for review (`finish` with `hold` and `review`):
+ * the words wait under the field with the same choices as an interrupted one, and its audio can
+ * be played until the user chose. A `VoiceInput` recording is not reviewed: it is the answer.
+ *
  * An interrupted recording is held, never written or sent by itself (`interrupt`, also for the
  * app going to the background and the audio engine taken away): the recorder stops at once, the
  * rest of the audio goes out, and the daemon side recognizes it and keeps it as `held`. The field
@@ -63,7 +67,7 @@ import {
   type DictationTarget,
   type DictationView,
 } from "../../shared/dictation";
-import type { DictationRpcResult, HeldDictation } from "../../shared/protocol/dictation";
+import type { DictationAudioResult, DictationRpcResult, HeldDictation } from "../../shared/protocol/dictation";
 import { DICTATION_CHUNK_BYTES, PcmChunker } from "../../shared/pcm";
 import type { PcmRecorder, RecordedAudio } from "../media/types";
 import { ChunkFailure, ChunkSender } from "./dictation-send";
@@ -73,12 +77,15 @@ export interface DictationTransport {
   status(): Promise<{ available: boolean; reason?: string; detail?: string }>;
   start(input: { sessionId: string; target: DictationTarget; continueFrom?: ContinueFrom }): Promise<DictationRpcResult>;
   chunk(bytes: Uint8Array): Promise<DictationRpcResult>;
-  finish(input: { sessionId: string; finalSeq: number; hold?: boolean }): Promise<DictationRpcResult>;
+  /** `hold`: held, not handed over; `review`: held because the user stopped it (a text field's review step). */
+  finish(input: { sessionId: string; finalSeq: number; hold?: boolean; review?: boolean }): Promise<DictationRpcResult>;
   cancel(input: { sessionId: string }): Promise<DictationRpcResult>;
   /** The user's choice on a held dictation. */
   resolve(input: { sessionId: string; use: boolean }): Promise<DictationRpcResult>;
   /** The held dictations of a form (a device that started again). */
   held(input: { agentId: string; surfaceId: string }): Promise<{ held: HeldDictation[] }>;
+  /** A part of a held text dictation's audio, as a WAV file (the ▶ of the review step). */
+  audio?(input: { sessionId: string; agentId: string; surfaceId: string; offset: number; length: number }): Promise<DictationAudioResult>;
 }
 
 /**
@@ -103,6 +110,8 @@ export interface DictationDeps {
   adopt(key: string, ref: AttachmentRef, previewUri: string | null): void;
   /** Lets go of a recording made here for playback that nothing took (a browser's object URL). */
   releasePreview?(uri: string): void;
+  /** A held dictation was used or discarded: what was prepared here to play its audio goes. */
+  onResolved?(sessionId: string): void;
   now?(): number;
 }
 
@@ -392,7 +401,10 @@ export class DictationController {
     if (phaseOf(session) !== "stopping") return;
     let finished: DictationRpcResult;
     try {
-      finished = await session.transport.finish({ sessionId: session.id, finalSeq });
+      // A text field's words wait for review (held, `review`): nothing goes in until the user
+      // chose. A `VoiceInput` recording is the answer itself and goes into the field as before.
+      const review = session.target.kind === "text";
+      finished = await session.transport.finish({ sessionId: session.id, finalSeq, ...(review ? { hold: true, review: true } : {}) });
     } catch (error) {
       finished = { ok: false, reason: "daemon", detail: detailOf(error) };
     }
@@ -458,6 +470,7 @@ export class DictationController {
     this.step(session, { type: "use" });
     this.deliver(session);
     this.tellResolve(session, true);
+    this.deps.onResolved?.(session.id);
   }
 
   /** Discard: nothing goes in; the daemon side throws it away (and deletes a stored recording); the line goes. */
@@ -466,14 +479,21 @@ export class DictationController {
     if (!session || session.view.phase !== "held") return;
     this.step(session, { type: "discard" });
     this.tellResolve(session, false);
+    this.deps.onResolved?.(session.id);
     this.forget(key);
+  }
+
+  /** The id of the field's held dictation (held or waiting for review), for its audio; null otherwise. */
+  heldIdOf(key: string): string | null {
+    const session = this.sessions.get(key);
+    return session && session.view.phase === "held" ? session.id : null;
   }
 
   /**
    * A held dictation the daemon side listed for this field after the device started again: shown
    * as held, unless the field already has a dictation here.
    */
-  restoreHeld(key: string, held: Pick<HeldDictation, "sessionId" | "kind" | "text" | "ref" | "durationMs">, transport: DictationTransport): void {
+  restoreHeld(key: string, held: Pick<HeldDictation, "sessionId" | "kind" | "text" | "ref" | "durationMs" | "review">, transport: DictationTransport): void {
     if (this.sessions.has(key)) return;
     const view: DictationView = {
       phase: "held",
@@ -482,6 +502,7 @@ export class DictationController {
       problem: null,
       ...(held.ref ? { ref: held.ref as AttachmentRef } : {}),
       ...(held.durationMs !== undefined ? { heldMs: held.durationMs } : {}),
+      ...(held.review ? { review: true } : {}),
     };
     this.sessions.set(key, {
       key,
@@ -639,7 +660,11 @@ export class DictationController {
     const outcome = continuationOutcome(session.view);
     if (outcome === "running") return;
     session.previous = null;
-    if (outcome === "replaced") return;
+    if (outcome === "replaced") {
+      // The daemon side let go of it and of its audio.
+      this.deps.onResolved?.(previous.id);
+      return;
+    }
     previous.view = { ...previous.view, problem: session.view.phase === "failed" ? session.view.problem : null };
     this.sessions.set(session.key, previous);
   }

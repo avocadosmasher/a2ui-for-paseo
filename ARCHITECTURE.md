@@ -1300,8 +1300,8 @@ device: PcmRecorder (16 kHz 16-bit mono PCM)
    │  desktop app, browsers: getUserMedia + Web Audio, resampled to 16 kHz (Pcm16Resampler)
    │  PcmChunker: 250 ms chunks; ChunkSender: one request at a time, in order, a backlog joined
    ▼
-RPC dictation.start {sessionId, target} ─ dictation.chunk (binary, encodeChunk(id, seq)) ─ dictation.finish {finalSeq, hold?}
-    (held: dictation.resolve {sessionId, use} ─ dictation.held {agentId, surfaceId})
+RPC dictation.start {sessionId, target} ─ dictation.chunk (binary, encodeChunk(id, seq)) ─ dictation.finish {finalSeq, hold?, review?}
+    (held: dictation.resolve {sessionId, use} ─ dictation.held {agentId, surfaceId} ─ dictation.audio {sessionId, offset, length})
    ▼
 plugin server: server/dictation/sessions.ts ── server/dictation/daemon-link.ts
    │  its own session on the daemon, as Paseo's CLI opens one:
@@ -1320,8 +1320,8 @@ subscription dictation.events {sessionId}: whole snapshots {state, text, ref?, r
   (`client/components/dictation-logic.ts`, `voiceTyping.reason.*`).
 - One dictation holds the microphone at a time (`client/state/dictation.ts`, outside React, so a
   row that scrolls away or an editor that closes does not lose the words). The field is
-  read-only while its dictation runs, so the words are its only writer; the final text goes in
-  once (`bindWriter`): at the caret of the editor that started it (dock, page or dialog: the same
+  read-only while its dictation runs, so the words are its only writer; the final text, once the
+  user chose "Use it" in the review (see "Review after a stop"), goes in once (`bindWriter`): at the caret of the editor that started it (dock, page or dialog: the same
   echo guard, writes and free-text bridge as typing), else at the caret of the inline field (on a
   phone, appended), else as soon as the field is drawn. `insertTranscript` adds a space where
   words meet (none after a line break, none in Chinese or Japanese) and keeps a `shortText` on one
@@ -1418,7 +1418,38 @@ audio is safe on the daemon, not in the device's memory.
   upload registry's own holding (`start(..., { hold: true })`, `heldOf`, `useHeld`,
   `discardHeld`, in the device's memory) is left for one case only: the device's copy of a
   continuation the daemon side could not store (see "Continue recording").
-- Stopping with the button or at `maxSeconds` is not an interruption: the words go in as before.
+- Stopping a text dictation with the button or at its length is not an interruption, but its words
+  do not go in by themselves either: they wait for review (see below). A `VoiceInput` recording
+  stopped goes into the field as before (the recording is the answer, with its own ▶, "Continue
+  recording", "Record again" and remove).
+
+**Review after a stop** (`test/dictation-review.test.ts`). Stopping the microphone of a text field
+(the web's inline field, the phone's docked card, the full-screen page, the desktop dialog, the
+free-text row) writes nothing. The device finishes the dictation with `hold` and `review`
+(`dictation.finish`), the daemon side recognizes it and holds it like an interrupted one, marked
+`review` (in the snapshot and in `dictation.held`, so a device that started again says the same),
+and the field shows what was heard under it with the held choices: Use it (the words go in at the
+caret, through the same writers as before), Continue recording, Record again, Discard. It is the
+held state and its state machine, reached by a stop; only the line differs ("Review (0:12): nothing
+was put in yet...", on a phone's inline field "Ready for review (0:12): tap the field...",
+`voiceTyping.review`, `voiceTyping.reviewOpen`), and the microphone waits with its own hint.
+
+- Listening: while a text dictation is held (for review or interrupted), the daemon side keeps its
+  audio, the chunks it received joined into one WAV (16 kHz mono 16-bit), in memory
+  (`heldAudio`): the field's ▶ fetches it in parts (`dictation.audio`: only a held text dictation,
+  only for the form it was made in, `fetchRecording`) and plays it the way a `VoiceInput` recording
+  plays (see "Playing a recording"). A held `VoiceInput` recording plays from its stored file.
+- Continue joins the audio as well as the words (the held one's PCM, then the new: one WAV), so ▶
+  plays the whole; the combined length is the field's 300 s (`at_limit` with less than a second
+  left). A held dictation whose audio is no longer kept is continued with its words only, and the
+  result has no audio rather than only its new part.
+- Nothing is kept after the choice: use, discard, a cancel, the continuation that replaces it and
+  the day's sweep delete the audio with the dictation, and the device lets go of what it prepared to
+  play it (`onResolved`, `forgetRecording`). A dictation finished without `hold` (an older device)
+  keeps no audio. At most 64 MB of held audio is kept, all forms together (about 35 minutes,
+  `MAX_HELD_AUDIO_BYTES`); beyond it the oldest audio goes first and ▶ says it is gone
+  (`gone`), while its words stay held. A restart of the plugin or the daemon loses a held text
+  dictation, words and audio (plugin memory).
 
 **Continue recording** ("이어서 녹음"; `test/continue-recording.test.ts`). A held recording (text or
 `VoiceInput`) and a `VoiceInput` recording the field holds after a normal stop can be continued:
@@ -1552,7 +1583,9 @@ synthesized English recording transcribed by the local Parakeet v2 model.
 **Privacy.** The audio goes from the device to the plugin's server and to Paseo's daemon on the
 user's computer, nowhere else by the plugin. Paseo transcribes it with the engine the user chose
 in Paseo's settings (Voice > Dictation > Speech-to-text): a local model on that computer, or
-OpenAI only if the user configured OpenAI there. A text field's audio is not kept by the plugin;
+OpenAI only if the user configured OpenAI there. A text field's audio is kept by the plugin only in
+memory while its dictation is held or waits for review, and deleted when the user chose (see
+"Review after a stop");
 a `VoiceInput` recording is kept like any attachment (see "Storage, kept for, privacy" above).
 Paseo itself keeps debug copies of dictation audio only when the `DICTATION_DEBUG_AUDIO_DIR` environment variable is set on the daemon (`server/agent/dictation-debug.ts` in Paseo).
 

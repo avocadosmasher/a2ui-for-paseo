@@ -11,7 +11,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { bytesToBase64 } from "../../shared/attachments";
 import { createPlayer, playableUri, playbackRouteHere, releasePreview } from "../media/sources";
 import type { AudioPlayback } from "../media/types";
-import { msg, type Message, type Translate } from "../message";
+import { msg, type Message, type MessageKey, type Translate } from "../message";
 import { hostPlayAudio } from "../state/host-audio";
 import { PlaybackCache } from "../state/playback";
 import { SquareButton } from "./attachment-parts";
@@ -32,6 +32,11 @@ export interface RecordingSource {
 /** URIs prepared here (an object URL, a file in the phone's cache), and audio for Paseo's output. */
 const uris = new PlaybackCache<string>({ limit: 8, drop: releasePreview });
 const files = new PlaybackCache<{ base64: string; mimeType: string }>({ limit: 2 });
+
+/** The key a held dictation's audio is kept by (an attachment id is 24 hex digits: never this). */
+export function dictationAudioKey(sessionId: string): string {
+  return `dictation${sessionId}`;
+}
 
 /** Lets go of what was prepared for `key` (a held dictation used or discarded: its audio is gone). */
 export function forgetRecording(key: string): void {
@@ -154,12 +159,12 @@ class FetchFailed extends Error {
 }
 
 /** The 44 pt ▶ button of `useRecordingPlayer`: play, pause (or "playing" where it cannot pause). */
-export function PlayButton({ player, theme, t, disabled }: { player: RecordingPlayer; theme: Theme; t: Translate; disabled?: boolean }) {
+export function PlayButton({ player, theme, t, disabled, playLabel = "voice.play" }: { player: RecordingPlayer; theme: Theme; t: Translate; disabled?: boolean; playLabel?: MessageKey }) {
   const playing = player.phase === "playing";
   return (
     <SquareButton
       icon={playing ? (player.pausable ? "Pause" : "Volume2") : "Play"}
-      label={t(playing ? (player.pausable ? "voice.pause" : "voice.playing") : player.phase === "loading" ? "voice.loading" : "voice.play")}
+      label={t(playing ? (player.pausable ? "voice.pause" : "voice.playing") : player.phase === "loading" ? "voice.loading" : playLabel)}
       onPress={player.toggle}
       theme={theme}
       disabled={disabled || player.phase === "loading" || (playing && !player.pausable)}

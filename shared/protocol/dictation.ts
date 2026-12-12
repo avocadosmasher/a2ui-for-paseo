@@ -8,7 +8,8 @@
  */
 import { defineRpc, defineSubscription } from "@getpaseo/plugin";
 import { z } from "zod";
-import { MAX_ID_CHARS, attachmentIdSchema, attachmentRefSchema, boundedId } from "./rpc";
+import { AUDIO_PART_BYTES } from "../attachments";
+import { MAX_ID_CHARS, MAX_UPLOAD_BYTES, attachmentIdSchema, attachmentRefSchema, boundedId } from "./rpc";
 
 const sessionId = z.string().regex(/^[0-9a-f]{24}$/);
 
@@ -70,10 +71,11 @@ export const MAX_CHUNK_SEQ = 9_999_999;
  * `finalSeq`: the number of the last chunk sent, -1 when none was. `hold`: the recording was
  * interrupted (its field closed, the app went to the background): what was heard is recognized
  * and kept as `held` until the device resolves it (`dictation.resolve`), never handed over as done.
+ * `review`: held because the user stopped it (a text field's review step), not interrupted.
  */
 export const dictationFinishRpc = defineRpc({
   name: "dictation.finish",
-  input: z.object({ sessionId, finalSeq: z.number().int().min(-1).max(MAX_CHUNK_SEQ), hold: z.boolean().optional() }),
+  input: z.object({ sessionId, finalSeq: z.number().int().min(-1).max(MAX_CHUNK_SEQ), hold: z.boolean().optional(), review: z.boolean().optional() }),
   output: resultSchema,
 });
 
@@ -99,10 +101,30 @@ export const dictationHeldRpc = defineRpc({
         text: z.string(),
         ref: heldRefSchema.optional(),
         durationMs: z.number().int().nonnegative().optional(),
+        review: z.boolean().optional(),
       }),
     ),
   }),
 });
+
+/**
+ * The audio of a text dictation held or waiting for review, as a WAV file in parts (like
+ * `attachment.audio`): only while it is held, only for the form it was made in. `missing`: no such
+ * held dictation of this form; `gone`: its audio is no longer kept (memory bound, plugin restart);
+ * `range`: an offset beyond its end.
+ */
+export const dictationAudioRpc = defineRpc({
+  name: "dictation.audio",
+  input: z.object({ sessionId, agentId: boundedId, surfaceId: boundedId, offset: z.number().int().nonnegative().max(MAX_UPLOAD_BYTES), length: z.number().int().positive().max(AUDIO_PART_BYTES) }),
+  output: z.object({
+    ok: z.boolean(),
+    size: z.number().int().nonnegative().optional(),
+    mimeType: z.string().optional(),
+    data: z.string().optional(),
+    reason: z.enum(["missing", "gone", "range"]).optional(),
+  }),
+});
+export type DictationAudioResult = z.infer<typeof dictationAudioRpc.output>;
 export type HeldDictation = z.infer<typeof dictationHeldRpc.output>["held"][number];
 
 export const dictationCancelRpc = defineRpc({
@@ -121,5 +143,6 @@ export const dictationEvents = defineSubscription({
     reason: z.string().optional(),
     detail: z.string().optional(),
     durationMs: z.number().int().nonnegative().optional(),
+    review: z.boolean().optional(),
   }),
 });

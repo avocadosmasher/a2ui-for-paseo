@@ -9,7 +9,7 @@ import { errorMessage } from "../../shared/eval/errors";
 import { FUNCTIONS } from "../../shared/functions/registry";
 import type { FunctionScope } from "../../shared/functions/types";
 import { isJsonObject } from "../../shared/model/json";
-import { dictationCancelRpc, dictationChunkRpc, dictationFinishRpc, dictationHeldRpc, dictationResolveRpc, dictationStartRpc, dictationStatusRpc } from "../../shared/protocol/dictation";
+import { dictationCancelRpc, dictationChunkRpc, dictationFinishRpc, dictationAudioRpc, dictationHeldRpc, dictationResolveRpc, dictationStartRpc, dictationStatusRpc } from "../../shared/protocol/dictation";
 import { attachmentAudioRpc, attachmentBeginRpc, attachmentChunkRpc, attachmentFinishRpc, attachmentPreviewRpc, attachmentRemoveRpc } from "../../shared/protocol/rpc";
 import type { SurfaceRow } from "../../shared/protocol/timeline";
 import { formatTime } from "../components/datetime-text";
@@ -97,8 +97,9 @@ function useDictationTransport(): DictationTransport {
   const cancel = useRpc(dictationCancelRpc);
   const resolve = useRpc(dictationResolveRpc);
   const held = useRpc(dictationHeldRpc);
-  const latest = useRef({ status, start, chunk, finish, cancel, resolve, held });
-  latest.current = { status, start, chunk, finish, cancel, resolve, held };
+  const audio = useRpc(dictationAudioRpc);
+  const latest = useRef({ status, start, chunk, finish, cancel, resolve, held, audio });
+  latest.current = { status, start, chunk, finish, cancel, resolve, held, audio };
   return useMemo<DictationTransport>(
     () => ({
       status: () => latest.current.status({}),
@@ -108,6 +109,7 @@ function useDictationTransport(): DictationTransport {
       cancel: (input) => latest.current.cancel(input),
       resolve: (input) => latest.current.resolve(input),
       held: (input) => latest.current.held(input),
+      audio: (input) => latest.current.audio(input),
     }),
     [],
   );

@@ -148,7 +148,7 @@ const TEXT: DictationTarget = { kind: "text" };
 const flush = () => new Promise<void>((resolve) => setTimeout(() => resolve(), 0));
 
 describe("a dictation into a text field", () => {
-  it("records, sends numbered chunks of 250 ms, finishes, and writes the final text once", async () => {
+  it("records, sends numbered chunks of 250 ms, finishes for review, and writes the final text once when used", async () => {
     const { controller, mic } = setup();
     const { transport, calls, chunks } = fakeTransport();
     const written: string[] = [];
@@ -173,15 +173,18 @@ describe("a dictation into a text field", () => {
       { id, index: 0, size: 8000 },
       { id, index: 1, size: 4000 },
     ]);
-    expect(calls[1]).toEqual({ name: "finish", input: { sessionId: id, finalSeq: 1 } });
+    // Held for review: nothing goes in until the user chose (`test/dictation-review.test.ts`).
+    expect(calls[1]).toEqual({ name: "finish", input: { sessionId: id, finalSeq: 1, hold: true, review: true } });
     expect(controller.viewOf("field").phase).toBe("transcribing");
     // The microphone is free again while the words are recognized.
     expect(controller.holder()).toBeNull();
-    controller.onSnapshot("field", id, { state: "done", text: "hello there" });
+    controller.onSnapshot("field", id, { state: "held", text: "hello there", review: true });
+    expect(written).toEqual([]);
+    controller.useHeld("field");
     expect(controller.viewOf("field")).toMatchObject({ phase: "done", text: "hello there" });
     // The field that started it writes; the other writer does not.
     expect(written).toEqual(["editor:hello there"]);
-    controller.onSnapshot("field", id, { state: "done", text: "hello there" });
+    controller.useHeld("field");
     expect(written.length).toBe(1);
   });
 

@@ -27,7 +27,10 @@ export function playbackRoute(input: { web: boolean; hostPlayAudio: boolean; exp
   return "none";
 }
 
-export type AskAudio<Place extends object = { agentId: string; surfaceId: string; id: string }> = (input: Place & { offset: number; length: number }) => Promise<AudioRpcResult>;
+/** A part of a recording as the daemon hands it back (`attachment.audio`, `dictation.audio`). */
+export type AudioPart = Pick<AudioRpcResult, "ok" | "size" | "mimeType" | "data">;
+
+export type AskAudio<Place extends object = { agentId: string; surfaceId: string; id: string }> = (input: Place & { offset: number; length: number }) => Promise<AudioPart>;
 
 /**
  * The recording `place` names (a stored recording of the form, or a dictation's audio), part by

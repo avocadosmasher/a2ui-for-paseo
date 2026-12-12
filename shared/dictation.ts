@@ -98,6 +98,8 @@ export interface DictationSnapshot {
   detail?: string;
   /** `held`: the length of the audio heard. */
   durationMs?: number;
+  /** `held` after the user stopped it (a text field's review step), not because it was interrupted. */
+  review?: boolean;
 }
 
 /**
@@ -119,6 +121,11 @@ export interface DictationView {
   note?: DictationProblem;
   /** `held`: the length of the audio heard. */
   heldMs?: number;
+  /**
+   * `held` because the user stopped it: a text field's review step (the words wait for use,
+   * continue, record again or discard, and the audio can be played), not an interruption.
+   */
+  review?: boolean;
 }
 
 export const DICTATION_IDLE: DictationView = { phase: "idle", partial: "", text: null, problem: null };
@@ -136,8 +143,8 @@ export type DictationEvent =
   | { type: "cancel" }
   /** The recording was interrupted (its field closed, the app went to the background, the engine was taken). */
   | { type: "hold" }
-  /** The daemon side holds what was heard. */
-  | { type: "held"; text: string; ref?: AttachmentRef; durationMs?: number }
+  /** The daemon side holds what was heard (`review`: the user stopped it, a text field's review step). */
+  | { type: "held"; text: string; ref?: AttachmentRef; durationMs?: number; review?: boolean }
   /** The user's choice on a held recording. */
   | { type: "use" }
   | { type: "discard" };
@@ -192,7 +199,8 @@ export function dictationStep(view: DictationView, event: DictationEvent): Dicta
       if (view.phase === "starting") return { ...view, phase: "cancelled" };
       return view.phase === "listening" ? { ...view, phase: "holding" } : view;
     case "held":
-      if (view.phase !== "holding" && view.phase !== "listening") return view;
+      // Interrupted (`holding`), the device gone silent (`listening`), or stopped for review.
+      if (view.phase === "starting") return view;
       return {
         ...view,
         phase: "held",
@@ -200,6 +208,7 @@ export function dictationStep(view: DictationView, event: DictationEvent): Dicta
         partial: event.text,
         ...(event.ref ? { ref: event.ref } : {}),
         ...(event.durationMs !== undefined ? { heldMs: event.durationMs } : {}),
+        ...(event.review ? { review: true } : {}),
       };
     case "use":
     case "discard":
@@ -227,7 +236,13 @@ export function fromSnapshot(view: DictationView, snapshot: DictationSnapshot): 
     case "failed":
       return dictationStep(view, { type: "error", problem: { reason: reasonOf(snapshot.reason), ...(snapshot.detail ? { detail: snapshot.detail } : {}) } });
     case "held":
-      return dictationStep(view, { type: "held", text: snapshot.text, ...(snapshot.ref ? { ref: snapshot.ref } : {}), ...(snapshot.durationMs !== undefined ? { durationMs: snapshot.durationMs } : {}) });
+      return dictationStep(view, {
+        type: "held",
+        text: snapshot.text,
+        ...(snapshot.ref ? { ref: snapshot.ref } : {}),
+        ...(snapshot.durationMs !== undefined ? { durationMs: snapshot.durationMs } : {}),
+        ...(snapshot.review ? { review: true } : {}),
+      });
   }
 }
 

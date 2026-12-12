@@ -5,7 +5,11 @@
  * `dictation.events` as snapshots (`watch`), whole each time, so a device that subscribes again
  * after a reconnect simply gets the latest.
  *
- * Text fields: the chunks go to the recognizer and are not kept. A `VoiceInput` recording: the
+ * Text fields: the chunks go to the recognizer and are kept in memory only while the dictation runs
+ * and, once it is held (stopped for review, or interrupted), as one WAV the device may play
+ * (`heldAudio`, `dictation.audio`) until the user uses or discards it, which deletes it; at most
+ * `maxHeldAudioBytes` of such audio is kept (the oldest goes first, its words stay). A dictation
+ * finished without `hold` (an older device) keeps none. A `VoiceInput` recording: the
  * chunks are also kept in memory and, at the end, saved as one WAV file with the transcript in
  * the attachment store (`./recordings.ts`); if the recognizer fails, the recording is still
  * saved, without words, and the snapshot says why (`no_transcript`). A recording that asks for
@@ -42,10 +46,10 @@
  * (nothing recorded, failed, cancelled) it stays held as it was. A recording in the field is never
  * deleted here: the device lets go of it once it wrote the combined one in its place.
  */
-import { decodeChunk, type AttachmentRef } from "../../shared/attachments";
+import { bytesToBase64, decodeChunk, type AttachmentRef } from "../../shared/attachments";
 import { MIN_CONTINUE_MS, joinTranscripts, type ContinueFrom, type DictationProblem, type DictationSnapshot, type DictationTarget } from "../../shared/dictation";
-import { PCM_BYTES_PER_SECOND, continuationRoom, pcmDurationMs, pcmToWav } from "../../shared/pcm";
-import { MAX_CHUNK_SEQ } from "../../shared/protocol/dictation";
+import { PCM_BYTES_PER_SECOND, continuationRoom, pcmDurationMs, pcmOfWav, pcmToWav } from "../../shared/pcm";
+import { MAX_CHUNK_SEQ, type DictationAudioResult } from "../../shared/protocol/dictation";
 import { DictationFailure, problemOf, type DictationAvailability, type DictationEngine, type DictationStream } from "./engine";
 
 export type VoiceTarget = Extract<DictationTarget, { kind: "voice" }>;
@@ -75,6 +79,8 @@ export interface HeldInfo {
   text: string;
   ref?: AttachmentRef;
   durationMs?: number;
+  /** Held because the user stopped it (a text field's review step). */
+  review?: boolean;
 }
 
 export interface SessionResult {
@@ -89,6 +95,8 @@ export const DICTATION_RETAIN_MS = 10 * 60_000;
 export const DICTATION_HELD_MS = 24 * 60 * 60_000;
 /** The longest dictation into a text field. */
 export const MAX_TEXT_DICTATION_SECONDS = 300;
+/** The audio of held text dictations kept in memory, all together (about 35 minutes). */
+export const MAX_HELD_AUDIO_BYTES = 64 * 1024 * 1024;
 /** How long the recognizer may take for the final text after the device finished. */
 export const DICTATION_FINISH_TIMEOUT_MS = 60_000;
 /** Dictations running at once, all devices together, and for one form. */
@@ -119,6 +127,12 @@ interface Session {
   finishing: boolean;
   /** Finished as held (interrupted on the device, or the device went silent). */
   hold: boolean;
+  /** Held because the user stopped it (a text field's review step). */
+  review: boolean;
+  /** A held text dictation's audio (WAV), for the device to play until the user chose; null when not kept. */
+  heldWav: Uint8Array | null;
+  /** A continuation of a held text dictation whose audio was no longer kept: the whole has no audio. */
+  partialAudio: boolean;
   /** What this dictation continues: the held dictation it replaces (if any), and the old audio and words. */
   previous: Session | null;
   prefix: { pcm: Uint8Array | null; text: string | null; durationMs: number } | null;
@@ -141,11 +155,12 @@ export class DictationSessions {
   private readonly finishTimeoutMs: number;
   private readonly maxSessions: number;
   private readonly maxPerForm: number;
+  private readonly maxHeldAudioBytes: number;
 
   constructor(
     private readonly engine: DictationEngine,
     private readonly enabled: () => boolean,
-    options: { now?: () => number; idleMs?: number; retainMs?: number; heldMs?: number; maxTextSeconds?: number; finishTimeoutMs?: number; maxSessions?: number; maxPerForm?: number } = {},
+    options: { now?: () => number; idleMs?: number; retainMs?: number; heldMs?: number; maxTextSeconds?: number; finishTimeoutMs?: number; maxSessions?: number; maxPerForm?: number; maxHeldAudioBytes?: number } = {},
   ) {
     this.now = options.now ?? Date.now;
     this.idleMs = options.idleMs ?? DICTATION_IDLE_MS;
@@ -155,6 +170,7 @@ export class DictationSessions {
     this.finishTimeoutMs = options.finishTimeoutMs ?? DICTATION_FINISH_TIMEOUT_MS;
     this.maxSessions = options.maxSessions ?? MAX_DICTATIONS;
     this.maxPerForm = options.maxPerForm ?? MAX_DICTATIONS_PER_FORM;
+    this.maxHeldAudioBytes = options.maxHeldAudioBytes ?? MAX_HELD_AUDIO_BYTES;
   }
 
   async availability(): Promise<DictationAvailability> {
@@ -189,7 +205,9 @@ export class DictationSessions {
     };
     let seconds = this.maxTextSeconds;
     let prefix: Session["prefix"] = null;
-    if (previous && target.kind === "text") prefix = { pcm: null, text: previous.snapshot.text, durationMs: previous.snapshot.durationMs ?? 0 };
+    // A held text dictation continued: its words, and its audio while it is kept.
+    const previousPcm = previous && target.kind === "text" && previous.heldWav ? pcmOfWav(previous.heldWav) : null;
+    if (previous && target.kind === "text") prefix = { pcm: previousPcm, text: previous.snapshot.text, durationMs: previous.snapshot.durationMs ?? 0 };
     if (target.kind === "voice") {
       if (!sink) return refused({ ok: false, reason: "not_stored", detail: "Recordings cannot be stored here." });
       const checked = await sink.check(target);
@@ -215,7 +233,7 @@ export class DictationSessions {
       sink: sink ?? null,
       stream: null,
       snapshot: { state: "listening", text: "" },
-      audio: target.kind === "voice" ? new Map() : null,
+      audio: new Map(),
       bytes: 0,
       maxBytes: keepBytes + SLACK_BYTES,
       keepBytes,
@@ -226,6 +244,9 @@ export class DictationSessions {
       failure: null,
       finishing: false,
       hold: false,
+      review: false,
+      heldWav: null,
+      partialAudio: previous !== null && target.kind === "text" && previousPcm === null,
       previous,
       prefix,
       continuedBy: null,
@@ -287,13 +308,14 @@ export class DictationSessions {
    * No chunk after `finalSeq` (-1: none was sent). The result follows as a snapshot: `done`, or
    * `held` with `hold` (the recording was interrupted on the device).
    */
-  finish(id: string, finalSeq: number, hold = false): SessionResult {
+  finish(id: string, finalSeq: number, hold = false, review = false): SessionResult {
     const session = this.sessions.get(id);
     if (!session || session.endedAt !== null) return { ok: false, reason: "no_session" };
     if (session.snapshot.state === "failed") return { ok: false, reason: session.snapshot.reason ?? "failed" };
     if (!Number.isInteger(finalSeq) || finalSeq < -1 || finalSeq > MAX_CHUNK_SEQ) return { ok: false, reason: "failed", detail: "No such chunk number." };
     if (session.finishing) return { ok: true };
     session.hold = hold;
+    session.review = hold && review;
     session.finishing = true;
     session.lastActivity = this.now();
     session.finishingAt = this.now();
@@ -323,6 +345,8 @@ export class DictationSessions {
     if (session.continuedBy !== null) return { ok: false, reason: "busy", detail: "This held recording is being continued." };
     this.sessions.delete(id);
     session.listeners.clear();
+    // Its audio goes with it, used or not: nothing is kept after the choice.
+    session.heldWav = null;
     const ref = session.snapshot.ref;
     if (!use && ref && session.target.kind === "voice" && session.sink) {
       try {
@@ -349,9 +373,24 @@ export class DictationSessions {
         text: snapshot.text,
         ...(snapshot.ref ? { ref: snapshot.ref } : {}),
         ...(snapshot.durationMs !== undefined ? { durationMs: snapshot.durationMs } : {}),
+        ...(snapshot.review ? { review: true } : {}),
       });
     }
     return out;
+  }
+
+  /**
+   * A part of a held text dictation's audio, as a WAV file: only while it is held, only for the
+   * form it was made in. `gone` when its audio is no longer kept.
+   */
+  heldAudio(id: string, place: { agentId: string; surfaceId: string }, offset: number, length: number): DictationAudioResult {
+    const session = this.sessions.get(id);
+    const where = session?.target.place;
+    if (!session || session.snapshot.state !== "held" || session.target.kind !== "text" || !where || where.agentId !== place.agentId || where.surfaceId !== place.surfaceId) return { ok: false, reason: "missing" };
+    const wav = session.heldWav;
+    if (!wav) return { ok: false, reason: "gone" };
+    if (!Number.isInteger(offset) || offset < 0 || offset > wav.length || !Number.isInteger(length) || length <= 0) return { ok: false, reason: "range" };
+    return { ok: true, size: wav.length, mimeType: "audio/wav", data: bytesToBase64(wav.subarray(offset, offset + length)) };
   }
 
   /** Sends the dictation's snapshot now and on every change; returns the unsubscribe function. */
@@ -468,11 +507,6 @@ export class DictationSessions {
     const target = session.target;
     const prefix = session.prefix;
     const durationMs = (prefix?.durationMs ?? 0) + pcmDurationMs(session.bytes);
-    if (target.kind === "text") {
-      if (text !== null && prefix) text = joinTranscripts(prefix.text, text) ?? "";
-      this.end(session, text === null ? failed(session.failure ?? { reason: "failed" }) : session.hold ? { state: "held", text, durationMs } : { state: "done", text });
-      return;
-    }
     // The chunks received, in their order (they arrive in order), up to `finalSeq` and the
     // form's length (the room the recording continued leaves): never a count up to a number the
     // device chose. A recording continued has its old audio first.
@@ -486,6 +520,18 @@ export class DictationSessions {
       size += kept.length;
     }
     session.audio = null;
+    if (target.kind === "text") {
+      if (text !== null && prefix) text = joinTranscripts(prefix.text, text) ?? "";
+      if (text === null) return this.end(session, failed(session.failure ?? { reason: "failed" }));
+      if (!session.hold) return this.end(session, { state: "done", text });
+      // Held (for review, or interrupted): its audio is kept for the device to play until the
+      // user chose; a continuation of one whose audio is gone keeps none (not a part as the whole).
+      const total = size + (prefix?.pcm?.length ?? 0);
+      session.heldWav = session.partialAudio || total === 0 ? null : pcmToWav(parts);
+      this.end(session, { state: "held", text, durationMs, ...(session.review ? { review: true } : {}) });
+      this.boundHeldAudio();
+      return;
+    }
     if (size === 0) {
       this.end(session, failed({ reason: "empty" }));
       return;
@@ -501,6 +547,17 @@ export class DictationSessions {
       this.end(session, session.hold ? { state: "held", text: transcript ?? "", ref, durationMs: ref.durationMs ?? durationMs, ...note } : { state: "done", text: transcript ?? "", ref, ...note });
     } catch (error) {
       if (session.endedAt === null) this.end(session, failed(problemOf(error, "not_stored")));
+    }
+  }
+
+  /** At most `maxHeldAudioBytes` of held audio: the oldest goes first (its words stay held). */
+  private boundHeldAudio(): void {
+    const kept = [...this.sessions.values()].filter((session) => session.heldWav !== null).sort((a, b) => (a.endedAt ?? 0) - (b.endedAt ?? 0));
+    let total = kept.reduce((sum, session) => sum + session.heldWav!.length, 0);
+    for (const session of kept) {
+      if (total <= this.maxHeldAudioBytes) break;
+      total -= session.heldWav!.length;
+      session.heldWav = null;
     }
   }
 

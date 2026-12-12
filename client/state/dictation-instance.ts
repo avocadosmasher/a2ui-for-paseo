@@ -6,6 +6,7 @@
  * another window is in front.
  */
 import { AppState, Platform } from "react-native";
+import { dictationAudioKey, forgetRecording } from "../components/recording-player";
 import { createPcmRecorder, releasePreview } from "../media/sources";
 import { DictationController } from "./dictation";
 import { uploads } from "./uploads-instance";
@@ -21,6 +22,8 @@ export const dictation = new DictationController({
   },
   adopt: (key, ref, previewUri) => uploads.adopt(key, ref, previewUri),
   releasePreview,
+  // Used or discarded: the daemon side deleted its audio, and what was prepared here to play it goes.
+  onResolved: (sessionId) => forgetRecording(dictationAudioKey(sessionId)),
 });
 
 /** For `useSyncExternalStore`: stable functions. */

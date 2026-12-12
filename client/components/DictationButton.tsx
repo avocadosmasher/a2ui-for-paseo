@@ -9,16 +9,18 @@
  * - `DictationListener`: the subscription to the daemon side's snapshots while a dictation of
  *   the field is under way. Drawn by the field itself (always drawn while the form is), so the
  *   words arrive also when the editor that started it was closed.
- * - A held recording (interrupted when its field closed): the line says so; where the field can
- *   offer the choices (the editor, a web field, a `VoiceInput`), `DictationLine` draws what was
- *   heard and `HeldChoiceRow` (use it, continue it, record again, discard), else it says to open
- *   the field. A continuation that ended without its result shows the held one again, with why.
+ * - A held recording (interrupted when its field closed, or stopped and waiting for review): the
+ *   line says so; where the field can offer the choices (the editor, a web field, a `VoiceInput`),
+ *   `DictationLine` draws what was heard, a ▶ to listen to it (the held dictation's audio, or the
+ *   held recording, from the daemon) and `HeldChoiceRow` (use it, continue it, record again,
+ *   discard), else it says to open the field. A continuation that ended without its result shows
+ *   the held one again, with why.
  * - `useRestoreHeld`: a form drawn again asks the daemon side for its held dictations once.
  *
  * The state lives outside React (`../state/dictation-instance.ts`).
  */
 import { useSubscription } from "@getpaseo/plugin/client";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { Pressable, Text, View } from "react-native";
 import { isActive, type DictationPlace, type DictationTarget, type DictationView } from "../../shared/dictation";
 import { dictationEvents } from "../../shared/protocol/dictation";
@@ -31,6 +33,9 @@ import { FONT_SMALL, MIN_TOUCH } from "../renderer/styles";
 import type { DictationRole } from "../state/dictation";
 import { dictation, dictationVersion, subscribeDictation } from "../state/dictation-instance";
 import { dictationLine, heldChoices, micButton, problemMessage, transcriptLine } from "./dictation-logic";
+import { mediaCapabilities } from "../media/sources";
+import { fetchRecording } from "../state/playback";
+import { dictationAudioKey, PlayButton, useRecordingPlayer, type RecordingSource } from "./recording-player";
 import { SafeIcon } from "./shared";
 
 /** The longest dictation into a text field (the daemon side drops audio beyond it). */
@@ -144,10 +149,24 @@ export function DictationLine({
   /** A `VoiceInput` recording without speech recognition (`dictationLine`). */
   recordOnly?: boolean;
 }) {
-  const { theme, t } = useRenderContext();
+  const { theme, t, agentId, surfaceId, uploadTransport, voiceTyping } = useRenderContext();
   const selectable = useSelectableText();
   const { view } = useFieldDictation(fieldKey);
   const listening = view.phase === "listening";
+  // Listening to a held recording, here where its choices are: the stored recording (a
+  // `VoiceInput`), else the held dictation's audio the daemon side keeps until the user chose.
+  const canPlay = useMemo(() => mediaCapabilities().play, []);
+  const heldId = held && view.phase === "held" ? dictation.heldIdOf(fieldKey) : null;
+  const heldRef = view.phase === "held" ? view.ref : undefined;
+  const askStored = uploadTransport?.audio;
+  const askHeld = voiceTyping?.transport.audio;
+  const source: RecordingSource | null =
+    held && heldRef && askStored
+      ? { key: heldRef.id, localUri: null, ...(heldRef.durationMs !== undefined ? { durationMs: heldRef.durationMs } : {}), fetch: () => fetchRecording(askStored, { agentId, surfaceId, id: heldRef.id }) }
+      : heldId && !heldRef && askHeld
+        ? { key: dictationAudioKey(heldId), localUri: null, ...(view.heldMs !== undefined ? { durationMs: view.heldMs } : {}), fetch: () => fetchRecording(askHeld, { agentId, surfaceId, sessionId: heldId }) }
+        : null;
+  const player = useRecordingPlayer(source, dictation.holder() !== null);
   // The clock ticks only here, and only while listening: nothing else redraws for it.
   const [, setTick] = useState(0);
   useEffect(() => {
@@ -168,9 +187,19 @@ export function DictationLine({
         <Text selectable={selectable} accessibilityLiveRegion="polite" style={{ color: theme.colors.foregroundMuted, fontSize: FONT_SMALL }}>
           {say(t, line.message)}
         </Text>
-        {words ? (
-          <Text selectable={selectable} numberOfLines={3} style={{ color: theme.colors.foreground, fontSize: FONT_SMALL }}>
-            {words}
+        {words || (canPlay && source) ? (
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+            {canPlay && source ? <PlayButton player={player} theme={theme} t={t} disabled={dictation.holder() !== null} playLabel={heldRef ? "voice.play" : "voiceTyping.listenHeld"} /> : null}
+            {words ? (
+              <Text selectable={selectable} numberOfLines={3} style={{ flex: 1, minWidth: 0, color: theme.colors.foreground, fontSize: FONT_SMALL }}>
+                {words}
+              </Text>
+            ) : null}
+          </View>
+        ) : null}
+        {player.notice ? (
+          <Text selectable={selectable} accessibilityLiveRegion="polite" style={{ color: theme.colors.statusDanger, fontSize: FONT_SMALL }}>
+            {say(t, player.notice)}
           </Text>
         ) : null}
         {view.problem ? (

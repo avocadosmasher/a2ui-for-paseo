@@ -183,7 +183,7 @@ export const attachmentIdSchema = z.string().regex(ATTACHMENT_ID);
 const attachmentRef = { agentId: boundedId, surfaceId: boundedId };
 
 /** The largest file the requests talk about (far above any field's limit, which the daemon checks). */
-const MAX_UPLOAD_BYTES = 1024 * 1024 * 1024;
+export const MAX_UPLOAD_BYTES = 1024 * 1024 * 1024;
 /** The longest recording length a request may name (far above `VoiceInput`'s 600 s). */
 const MAX_DURATION_MS = 24 * 60 * 60 * 1000;
 

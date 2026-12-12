@@ -38,10 +38,10 @@ export function micButton(view: DictationView, elsewhere: boolean): MicButton {
     case "stopping":
     case "transcribing":
       return { icon: "X", label: "voiceTyping.cancel", hint: "voiceTyping.cancelHint", disabled: false, action: "cancel" };
-    // A recording is held (or being held): the choice on it comes first (`heldChoices`).
+    // A recording is held (or being held), or waits for review: the choice on it comes first (`heldChoices`).
     case "holding":
     case "held":
-      return { icon: "Mic", label: "voiceTyping.start", hint: "voiceTyping.heldHint", disabled: true, action: "none" };
+      return { icon: "Mic", label: "voiceTyping.start", hint: view.review ? "voiceTyping.reviewHint" : "voiceTyping.heldHint", disabled: true, action: "none" };
     default:
       return elsewhere
         ? { icon: "Mic", label: "voiceTyping.start", hint: "voiceTyping.elsewhere", disabled: true, action: "none" }
@@ -87,6 +87,8 @@ export function dictationLine(view: DictationView, elapsedMs: number, maxSeconds
     case "holding":
       return { message: msg("voiceTyping.holding"), danger: false };
     case "held":
+      // Stopped by the user (the review step), or interrupted.
+      if (view.review) return { message: msg(options.choicesHere ? "voiceTyping.review" : "voiceTyping.reviewOpen", { length: formatDuration(view.heldMs ?? 0) }), danger: false };
       return { message: msg(options.choicesHere ? "voiceTyping.held" : "voiceTyping.heldOpen", { length: formatDuration(view.heldMs ?? 0) }), danger: false };
     case "listening":
       return view.partial ? { message: msg("voiceTyping.heard", { clock, text: view.partial }), danger: false } : { message: msg("voiceTyping.listening", { clock }), danger: false };
