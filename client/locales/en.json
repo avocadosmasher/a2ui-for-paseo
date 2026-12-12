@@ -32,6 +32,7 @@
     "badValues": "Could not read the form values: {{detail}}",
     "schema": "Internal error: the answer did not match the A2UI schema.",
     "sendFailed": "Could not send the answer to the agent: {{detail}}",
+    "notMarked": "The answer was sent to the agent, but the form could not be marked as answered: {{detail}}",
     "detail": "{{detail}}",
     "notSaved": "Your change was not saved.",
     "notSent": "The answer was not sent.",

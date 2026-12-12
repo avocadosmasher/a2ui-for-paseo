@@ -53,6 +53,11 @@ export const RESULT_CODES = [
  * does not know falls back to `error`.
  */
 export const RESULT_REASONS = [
+  /**
+   * A submit that succeeded (`ok: true`): the agent has the answer, but the row that marks the
+   * form as answered could not be written; `detail` says why. The form counts as answered.
+   */
+  "not_marked",
   /** `stale` submit: the agent changed the form, and something is left to review. */
   "stale_review",
   /** `stale` submit: the agent updated the form, nothing is left to review. */

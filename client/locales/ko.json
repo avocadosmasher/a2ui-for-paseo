@@ -32,6 +32,7 @@
     "badValues": "양식 값을 읽지 못했습니다: {{detail}}",
     "schema": "내부 오류: 답변이 A2UI 스키마와 맞지 않습니다.",
     "sendFailed": "에이전트에게 답변을 보내지 못했습니다: {{detail}}",
+    "notMarked": "답변은 에이전트에게 보냈지만 양식을 답변 완료로 표시하지 못했습니다: {{detail}}",
     "detail": "{{detail}}",
     "notSaved": "변경한 내용이 저장되지 않았습니다.",
     "notSent": "답변을 보내지 못했습니다.",

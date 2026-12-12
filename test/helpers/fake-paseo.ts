@@ -20,12 +20,25 @@ export interface StoredRow {
 export function fakePaseo() {
   const rows: StoredRow[] = [];
   const sent: { text: string; options: unknown }[] = [];
-  const control = { failSend: false };
+  /**
+   * - `failSend`: sending a prompt fails (the agent cannot be reached);
+   * - `asleep`: the daemon has collected the agent's idle runtime: rows cannot be written
+   *   (the daemon answers "Unknown agent") until a prompt is sent, which loads it again;
+   * - `failAppend`: every row write fails, also after a send.
+   */
+  const control = { failSend: false, asleep: false, failAppend: false };
+  /** Writes and sends in the order they happened ("append:<row id>", "send"). */
+  const calls: string[] = [];
   const api = {
     agents: {
       ref: () => ({
         timeline: {
           async append(item: StoredRow) {
+            if (control.asleep) {
+              throw new Error(`Request failed: Unknown agent '${AGENT_ID}' requestType=agent.timeline.append.request code=handler_error`);
+            }
+            if (control.failAppend) throw new Error("timeline is gone");
+            calls.push(`append:${item.id}`);
             // Rows cross a JSON boundary in the real daemon.
             const data = JSON.parse(JSON.stringify(item.data)) as unknown;
             const existing = rows.find((row) => row.id === item.id);
@@ -43,6 +56,9 @@ export function fakePaseo() {
         },
         async send(text: string, options: unknown) {
           if (control.failSend) throw new Error("agent is gone");
+          // The daemon loads a collected agent before it queues a prompt.
+          control.asleep = false;
+          calls.push("send");
           sent.push({ text, options });
         },
       }),
@@ -75,6 +91,7 @@ export function fakePaseo() {
     rows,
     sent,
     control,
+    calls,
     connect,
     /** The current (newest generation) row of a surface. */
     surface(surfaceId: string): SurfaceRow {

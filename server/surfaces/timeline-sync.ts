@@ -22,8 +22,47 @@ import type { JsonValue } from "../../shared/model/json";
 import { fitRecord, toRow, type PaseoApi, type SurfaceRecord } from "./record";
 import type { AgentSurfaces } from "./store";
 
+/**
+ * A row could not be written because the daemon has no runtime of the agent loaded.
+ *
+ * Paseo closes the runtime of an agent that has been idle for an hour and forgets it until
+ * something loads it again (idle runtime cleanup); a form waiting for an answer is exactly
+ * such an agent. The daemon appends timeline items only for a loaded agent and answers
+ * "Unknown agent" otherwise, while the form still shows (history is read from storage).
+ * Sending the agent a prompt loads it, which is why a submit sends the answer first.
+ */
+export class AgentAsleepError extends Error {
+  override readonly cause: unknown;
+  constructor(cause: unknown) {
+    super(
+      "The agent is not running: Paseo closed it after it was idle for a while, and the form cannot be saved until it runs again. " +
+        "Your edits are kept on this device. Submitting the form, or sending the agent any message, starts it again.",
+    );
+    this.name = "AgentAsleepError";
+    this.cause = cause;
+  }
+}
+
+/** How the daemon words it (`AgentManager.requireAgent`); the plugin RPC wraps it in "Request failed: ...". */
+const UNKNOWN_AGENT = /\bUnknown agent '/;
+
+/** `error` as an `AgentAsleepError` when it is the daemon's answer for an agent it has not loaded; otherwise `error` itself. */
+export function asAgentAsleep(error: unknown): unknown {
+  return error instanceof Error && UNKNOWN_AGENT.test(error.message) ? new AgentAsleepError(error) : error;
+}
+
+type RowItem = Parameters<ReturnType<PaseoApi["agents"]["ref"]>["timeline"]["append"]>[0];
+
+async function appendRow(paseo: PaseoApi, agentId: string, item: RowItem): Promise<void> {
+  try {
+    await paseo.agents.ref(agentId).timeline.append(item);
+  } catch (error) {
+    throw asAgentAsleep(error);
+  }
+}
+
 export async function writeSurfaceRow(paseo: PaseoApi, record: SurfaceRecord): Promise<void> {
-  await paseo.agents.ref(record.agentId).timeline.append({
+  await appendRow(paseo, record.agentId, {
     type: "plugin",
     id: surfaceRowId(record.state.surfaceId, record.generation),
     kind: SURFACE_ROW_KIND,
@@ -55,7 +94,7 @@ export async function writeMarkerRow(
   // Only the answer given on this copy belongs here; older answers sit in older markers.
   const submission = record.lastSubmission?.generation === generation ? record.lastSubmission : null;
   const data: MovedRow = { type: "moved", surfaceId, generation, reason, at: new Date().toISOString(), submission };
-  await paseo.agents.ref(record.agentId).timeline.append({
+  await appendRow(paseo, record.agentId, {
     type: "plugin",
     id: surfaceRowId(surfaceId, generation),
     kind: SURFACE_ROW_KIND,

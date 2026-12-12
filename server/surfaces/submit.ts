@@ -1,7 +1,13 @@
 /**
  * Submit: the user pressed a Button with an `action.event`. The server (not the client)
  * resolves the action context from its own copy of the form, builds the spec `action`
- * message, locks the form and sends the answer to the agent as a queued prompt.
+ * message, sends the answer to the agent as a queued prompt and then locks the form.
+ *
+ * The answer goes before the lock because the daemon writes rows only for an agent it has
+ * loaded, and an agent that waited an hour for the answer has been unloaded; the prompt loads
+ * it again. If the lock cannot be written after the answer went out, the form still counts as
+ * answered (no second answer) and the device is told (`not_marked`). If the answer cannot be
+ * sent, nothing is locked and the edits that came with the request are kept.
  *
  * An answer is only sent when it was given on the form as it is now, with nothing left to
  * review:
@@ -26,15 +32,15 @@ import { normalizePointer } from "../../shared/model/pointer";
 import type { submitRpc, SurfaceRpcResult, unlockRpc } from "../../shared/protocol/rpc";
 import type { SubmissionSnapshot } from "../../shared/protocol/timeline";
 import { CHECKS_KEY } from "../../shared/a2ui/spec";
-import { prepareAttachments } from "../attachments/fields";
+import { prepareAttachments, type PreparedAttachments } from "../attachments/fields";
 import type { AttachmentStore } from "../attachments/store";
 import { IMAGES_NOT_ATTACHED, buildSubmitPrompt } from "../prompt/submit-prompt";
 import { RENDERER_TO_AGENT_ID, validatorFor } from "../validation/schemas";
 import { passwordsAtSubmit, planSeen, planUserEdits } from "./changes";
-import { commitUserChange, lockedResult, notFoundResult } from "./drafts";
-import { needsReview, withClearAtUpdate, type PaseoApi, type SurfaceRecord } from "./record";
+import { commitUserChange, lockedResult, notFoundResult, tooLargeResult } from "./drafts";
+import { fitRecord, needsReview, RowTooLargeError, withClearAtUpdate, type PaseoApi, type SurfaceRecord } from "./record";
 import type { SurfaceStore } from "./store";
-import { commitRecord } from "./timeline-sync";
+import { writeSurfaceRow } from "./timeline-sync";
 
 const MAX_ACKNOWLEDGED_LINES = 12;
 
@@ -69,6 +75,21 @@ function snapshotOf(record: SurfaceRecord, lines: string[], at: string, action: 
     answers,
     omitted: lines.length - answers.length,
   };
+}
+
+/** Queues the answer to the agent; a host that refuses the image blocks gets it without them. */
+async function sendAnswer(agentRef: ReturnType<PaseoApi["agents"]["ref"]>, prompt: string, images: PreparedAttachments["images"]): Promise<void> {
+  if (images.length === 0) {
+    await agentRef.send(prompt, { activeTurnBehavior: "queue" });
+    return;
+  }
+  try {
+    await agentRef.send(prompt, { activeTurnBehavior: "queue", images });
+  } catch (error) {
+    // The paths of the files are in the answer.
+    console.error("[a2ui-for-paseo] sending the answer with images failed; sending it without them:", error);
+    await agentRef.send(`${prompt}\n\n${IMAGES_NOT_ATTACHED}`, { activeTurnBehavior: "queue" });
+  }
 }
 
 export async function submitSurface(
@@ -199,38 +220,66 @@ export async function submitSurface(
       conflictInfo: {},
       updatedAt: timestamp,
     };
-    // `record` may be the stored record itself, which the commit below changes in place.
-    // `clearAtUpdate` is set explicitly: the commit assigns onto the stored record, and a key
-    // missing here would keep the entries the submit recorded.
-    const open: SurfaceRecord = { ...record, clearAtUpdate: record.clearAtUpdate };
-    const refused = await commitUserChange(paseo, stored, submitted);
-    if (refused) return refused;
+    // The form must fit its row as answered before anything is sent: a form that cannot be
+    // marked would stay open after the answer went out.
+    let marked: SurfaceRecord;
     try {
-      const agentRef = paseo.agents.ref(input.agentId);
-      if (images.length === 0) await agentRef.send(prompt, { activeTurnBehavior: "queue" });
-      else {
-        try {
-          await agentRef.send(prompt, { activeTurnBehavior: "queue", images });
-        } catch (error) {
-          // A host that refuses the image blocks still gets the answer: the paths are in it.
-          console.error("[a2ui-for-paseo] sending the answer with images failed; sending it without them:", error);
-          await agentRef.send(`${prompt}\n\n${IMAGES_NOT_ATTACHED}`, { activeTurnBehavior: "queue" });
-        }
-      }
+      marked = fitRecord(submitted);
+    } catch (error) {
+      if (error instanceof RowTooLargeError) return tooLargeResult();
+      throw error;
+    }
+
+    // The answer first, the row after. Paseo closes the runtime of an agent that sat idle for
+    // an hour (a form waiting for an answer does) and then refuses rows for it until something
+    // loads it again; sending a prompt does. Marking first would hold the answer back exactly
+    // when the user comes back to the form. `store.run` keeps every other request for this
+    // agent waiting until the submit is done, so nothing reads the form in between.
+    try {
+      await sendAnswer(paseo.agents.ref(input.agentId), prompt, images);
     } catch (error) {
       console.error("[a2ui-for-paseo] sending the answer failed:", error);
-      // Back to the form with the user's edits, as it was before the lock.
-      await commitRecord(paseo, stored, { ...open, updatedAt: new Date().toISOString() }).catch((failure) => {
-        console.error("[a2ui-for-paseo] could not reopen the form after a failed send:", failure);
-      });
+      // Nothing was sent and the form stays open. The edits that came with the request are
+      // saved, so the device can show them as stored and the user can submit again.
+      if (record !== stored) {
+        try {
+          const refused = await commitUserChange(paseo, stored, record);
+          if (refused) return refused;
+        } catch (failure) {
+          // Not stored either (the agent could not be started): a failed request, so the
+          // device keeps the edits and saves them again on its own.
+          console.error("[a2ui-for-paseo] could not save the edits of a submit that was not sent:", failure);
+          throw new Error(`The answer was not sent: ${errorMessage(error)}. Your edits are kept on this device.`);
+        }
+      }
       return { ok: false, code: "send_failed", detail: errorMessage(error), error: `Could not send the answer to the agent: ${errorMessage(error)}` };
     }
+
+    // From here the agent has the answer, so the form counts as answered whatever happens to
+    // its row: pressing the button again must not send the answer twice.
+    let notMarked: string | null = null;
+    try {
+      await writeSurfaceRow(paseo, marked);
+    } catch (error) {
+      console.error(`[a2ui-for-paseo] agent ${input.agentId}: the answer to ${record.state.surfaceId} was sent, but the form could not be marked as answered:`, error);
+      notMarked = errorMessage(error);
+    }
+    Object.assign(stored, marked);
     if (attachmentIds.length > 0 && files) {
       await files.markSubmitted(input.agentId, record.state.surfaceId, attachmentIds).catch((error) => {
         console.error("[a2ui-for-paseo] could not record the submitted attachments:", error);
       });
     }
     console.log(`[a2ui-for-paseo] agent ${input.agentId}: submitted ${record.state.surfaceId} r${record.revision} (${event.name}); answer queued to the agent`);
+    if (notMarked !== null) {
+      return {
+        ok: true,
+        revision: record.revision,
+        reason: "not_marked",
+        detail: notMarked,
+        error: `The answer was sent, but the form could not be marked as answered: ${notMarked}`,
+      };
+    }
     return { ok: true, revision: record.revision };
   });
 }

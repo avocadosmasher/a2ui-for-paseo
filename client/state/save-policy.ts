@@ -43,7 +43,11 @@ export function saveOutcome(result: SurfaceRpcResult): EditOutcome {
  * form is locked or gone (nothing is applied) or the edits themselves are refused.
  */
 export function submitOutcome(result: SurfaceRpcResult, hadEdits: boolean): EditOutcome & { sent: boolean } {
-  if (result.ok) return { sent: true, dropEdits: false, message: null };
+  if (result.ok) {
+    // The agent has the answer, but the form could not be marked as answered on other devices.
+    const message = result.reason === "not_marked" ? [msg("error.notMarked", { detail: result.detail ?? "" })] : null;
+    return { sent: true, dropEdits: false, message };
+  }
   const reason = refusalMessage(result, "error.notSent");
   switch (result.code) {
     case "locked":
