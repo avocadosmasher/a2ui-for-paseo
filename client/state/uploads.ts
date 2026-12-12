@@ -15,7 +15,8 @@
  * a running one stops it and tells the daemon to delete what arrived.
  *
  * The thumbnail of an image this device picked is kept here by the attachment's id, in memory
- * (`previewOf`); other devices, and this one after a restart, show the name and size. A preview
+ * (`previewOf`); other devices, and this one after a restart, fetch it from the daemon
+ * (`./previews.ts`). A preview
  * is let go of (`releasePreview`: a browser's object URL is revoked) when its upload is removed
  * or its file is.
  *
@@ -24,18 +25,20 @@
  * bytes stop counting against the form's limit at once.
  */
 import { CHUNK_BYTES, chunkCount, chunkRange, encodeChunk, type AttachmentKind, type AttachmentRef } from "../../shared/attachments";
-import type { UploadRpcResult } from "../../shared/protocol/rpc";
+import type { PreviewRpcResult, UploadRpcResult } from "../../shared/protocol/rpc";
 import type { PendingUpload } from "../components/attachment-logic";
 import type { PickedFile } from "../media/types";
 import { msg, type Message } from "../message";
 import { refusalMessage as rpcRefusal } from "./rpc-message";
 
-/** The four requests, as the form's surface view binds them (`useRpc`). */
+/** The upload requests, as the form's surface view binds them (`useRpc`). */
 export interface UploadTransport {
   begin(input: { agentId: string; surfaceId: string; componentId: string; name: string; mimeType: string; size: number; kind: AttachmentKind; durationMs?: number }): Promise<UploadRpcResult>;
   chunk(bytes: Uint8Array): Promise<UploadRpcResult>;
   finish(input: { agentId: string; surfaceId: string; id: string }): Promise<UploadRpcResult>;
   remove(input: { agentId: string; surfaceId: string; id: string }): Promise<UploadRpcResult>;
+  /** A stored image handed back for its thumbnail (`attachment.preview`). */
+  preview(input: { agentId: string; surfaceId: string; id: string }): Promise<PreviewRpcResult>;
 }
 
 /** Where an upload goes: the form, the field (component) and the field's key on this device. */
@@ -123,10 +126,6 @@ export class UploadRegistry {
 
   previewOf(id: string): string | undefined {
     return this.previews.get(id);
-  }
-
-  get previewMap(): ReadonlyMap<string, string> {
-    return this.previews;
   }
 
   /**

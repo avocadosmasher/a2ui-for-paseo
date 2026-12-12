@@ -249,3 +249,21 @@ export const attachmentRemoveRpc = defineRpc({
   input: z.object({ ...attachmentRef, id: attachmentIdSchema }),
   output: uploadResultSchema,
 });
+
+/**
+ * A stored image of this form, handed back so any device can draw its thumbnail (the device that
+ * picked it keeps one only in memory). `data` is base64; `mimeType` is the type the bytes show.
+ * Refused for an id this form does not have (`missing`), a file that is not an image
+ * (`not_image`), and an image too large to send for a thumbnail (`too_large`).
+ */
+export const attachmentPreviewRpc = defineRpc({
+  name: "attachment.preview",
+  input: z.object({ ...attachmentRef, id: attachmentIdSchema }),
+  output: z.object({
+    ok: z.boolean(),
+    mimeType: z.string().optional(),
+    data: z.string().optional(),
+    reason: z.enum(["missing", "not_image", "too_large"]).optional(),
+  }),
+});
+export type PreviewRpcResult = z.infer<typeof attachmentPreviewRpc.output>;

@@ -8,8 +8,9 @@
  * drafts, conflicts and change tracking are those of any input. Removing a file writes the
  * array without it and asks the daemon to delete it (a file already sent to the agent stays).
  *
- * The list shows the image itself only on the device that picked it; elsewhere a file is its
- * name, type and size (the bytes live on the daemon, never in the form). */
+ * An image's thumbnail is the preview the device made when it picked it, else the image fetched
+ * from the daemon (`../state/previews.ts`): it shows after the field is drawn again, after the
+ * app restarted, and on other devices (the bytes live on the daemon, never in the form). */
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Text, View } from "react-native";
 import { attachRefusal, attachmentLimits, formatBytes, kindOfMime, readAttachmentList } from "../../shared/attachments";
@@ -20,6 +21,7 @@ import { useRenderContext, useSelectableText } from "../renderer/context";
 import { FONT_BODY, FONT_CAPTION, FONT_SMALL, leafMargin } from "../renderer/styles";
 import type { UploadTarget } from "../state/uploads";
 import { subscribeUploads, uploads, uploadsVersion } from "../state/uploads-instance";
+import { previews, previewsVersion, previewsWanted, subscribePreviews } from "../state/previews";
 import { ActionButton, Detail, ProgressBar, SquareButton, Thumbnail } from "./attachment-parts";
 import { attachmentRows, fieldButtons, mediaErrorMessage, refusalMessage, roomLeft, withAppended, withoutRef } from "./attachment-logic";
 import { boundPath, CheckMessages, useFailingChecks, useInputName, useShownLabel } from "./shared";
@@ -87,7 +89,15 @@ export function AttachmentInputComponent({ def, scope, a11y }: ComponentProps) {
     }
   };
 
-  const rows = attachmentRows(value, pending, uploads.previewMap);
+  // Thumbnails: this device's own preview, else the image the daemon hands back (asked once).
+  useSyncExternalStore(subscribePreviews, previewsVersion);
+  const thumbnailOf = (id: string) => uploads.previewOf(id) ?? previews.get(id);
+  const wanted = previewsWanted(value, thumbnailOf).join(",");
+  useEffect(() => {
+    if (!uploadTransport || wanted === "") return;
+    for (const id of wanted.split(",")) previews.request(uploadTransport.preview, { agentId, surfaceId, id });
+  }, [wanted, uploadTransport, agentId, surfaceId]);
+  const rows = attachmentRows(value, pending, { get: thumbnailOf });
   const showErrors = showAllErrors || (path !== null && touchedPaths.has(path));
   const muted = { color: theme.colors.foregroundMuted, fontSize: FONT_SMALL };
 

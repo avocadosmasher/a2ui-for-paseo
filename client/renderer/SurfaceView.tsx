@@ -10,7 +10,7 @@ import { FUNCTIONS } from "../../shared/functions/registry";
 import type { FunctionScope } from "../../shared/functions/types";
 import { isJsonObject } from "../../shared/model/json";
 import { dictationCancelRpc, dictationChunkRpc, dictationFinishRpc, dictationStartRpc, dictationStatusRpc } from "../../shared/protocol/dictation";
-import { attachmentBeginRpc, attachmentChunkRpc, attachmentFinishRpc, attachmentRemoveRpc } from "../../shared/protocol/rpc";
+import { attachmentBeginRpc, attachmentChunkRpc, attachmentFinishRpc, attachmentPreviewRpc, attachmentRemoveRpc } from "../../shared/protocol/rpc";
 import type { SurfaceRow } from "../../shared/protocol/timeline";
 import { formatTime } from "../components/datetime-text";
 import { msg, say, storedTranslate, type Message } from "../message";
@@ -69,14 +69,16 @@ function useUploadTransport(): UploadTransport {
   const chunk = useRpc(attachmentChunkRpc);
   const finish = useRpc(attachmentFinishRpc);
   const remove = useRpc(attachmentRemoveRpc);
-  const latest = useRef({ begin, chunk, finish, remove });
-  latest.current = { begin, chunk, finish, remove };
+  const preview = useRpc(attachmentPreviewRpc);
+  const latest = useRef({ begin, chunk, finish, remove, preview });
+  latest.current = { begin, chunk, finish, remove, preview };
   return useMemo<UploadTransport>(
     () => ({
       begin: (input) => latest.current.begin(input),
       chunk: (bytes) => latest.current.chunk(bytes),
       finish: (input) => latest.current.finish(input),
       remove: (input) => latest.current.remove(input),
+      preview: (input) => latest.current.preview(input),
     }),
     [],
   );

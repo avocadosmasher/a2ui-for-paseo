@@ -6,7 +6,7 @@
 import type { RpcInput } from "@getpaseo/plugin";
 import { isAttachmentInput, isVoiceInput } from "../../shared/a2ui/catalogs";
 import { MAX_SURFACE_BYTES, attachRefusal, attachmentLimits, formatBytes, kindOfMime, mimeOfName, voiceRefusal, type AttachRefusal } from "../../shared/attachments";
-import type { attachmentBeginRpc, attachmentFinishRpc, attachmentRemoveRpc, UploadRpcResult } from "../../shared/protocol/rpc";
+import type { attachmentBeginRpc, attachmentFinishRpc, attachmentPreviewRpc, attachmentRemoveRpc, PreviewRpcResult, UploadRpcResult } from "../../shared/protocol/rpc";
 import type { PaseoApi } from "../surfaces/record";
 import type { SurfaceStore } from "../surfaces/store";
 import { AttachmentError, type AttachmentStore } from "./store";
@@ -93,4 +93,26 @@ export async function removeAttachment(files: AttachmentStore, input: RpcInput<t
   } catch (error) {
     return failure(error);
   }
+}
+
+/**
+ * The largest stored image handed back for a thumbnail. A device downscales a photo to 2000 px
+ * (JPEG) before uploading it, which is well under this; a larger image (an original file from the
+ * file picker) keeps its icon. The plugin has no image decoder on the daemon, so it cannot make
+ * a smaller copy itself.
+ */
+export const PREVIEW_MAX_BYTES = 1536 * 1024;
+
+/**
+ * A stored image of this form for a thumbnail on any device (`attachment.preview`): only an id
+ * the store gave for this agent and form (`lookup`), only bytes that are an image
+ * (`sniffImageType`), and only up to `PREVIEW_MAX_BYTES`.
+ */
+export async function previewAttachment(files: AttachmentStore, input: RpcInput<typeof attachmentPreviewRpc>): Promise<PreviewRpcResult> {
+  const stored = await files.lookup(input.agentId, input.surfaceId, input.id);
+  if (!stored) return { ok: false, reason: "missing" };
+  if (stored.meta.size > PREVIEW_MAX_BYTES) return { ok: false, reason: "too_large" };
+  const image = await files.imageData(stored);
+  if (!image) return { ok: false, reason: "not_image" };
+  return { ok: true, mimeType: image.mimeType, data: image.data };
 }

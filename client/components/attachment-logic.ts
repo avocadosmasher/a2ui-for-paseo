@@ -58,7 +58,7 @@ export interface AttachmentRow {
   /** `image/jpeg · 1.2 MB`, or the progress while uploading. */
   detail: Message;
   kind: AttachmentKind;
-  /** A thumbnail this device can draw: only for an image it picked itself (the bytes are on the daemon). */
+  /** A thumbnail this device can draw: the one it made when it picked the image, else the one fetched from the daemon. */
   previewUri: string | null;
   state: "stored" | "uploading" | "failed";
   progress: number;
@@ -71,7 +71,7 @@ export interface AttachmentRow {
  * The rows: the references in the value, in order, then this device's uploads. An entry of the
  * value that is not a reference is not drawn (the daemon refuses it at the submit).
  */
-export function attachmentRows(value: unknown, uploads: readonly PendingUpload[], previews: ReadonlyMap<string, string>): AttachmentRow[] {
+export function attachmentRows(value: unknown, uploads: readonly PendingUpload[], previews: { get(id: string): string | undefined }): AttachmentRow[] {
   const stored: AttachmentRow[] = readAttachmentList(value).map((ref) => ({
     key: ref.id,
     name: ref.name,

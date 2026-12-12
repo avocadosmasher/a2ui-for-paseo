@@ -162,6 +162,9 @@ function fakeTransport(options: { failChunkOnce?: number; refuseBegin?: UploadRp
       removed.push(input.id);
       return { ok: true };
     },
+    async preview() {
+      return { ok: false, reason: "missing" as const };
+    },
   };
   return { transport, received, removed };
 }
