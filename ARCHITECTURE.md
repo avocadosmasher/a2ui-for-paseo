@@ -1105,7 +1105,7 @@ Photos, Camera and File.
 | Platform | Photos / Camera / File | Images downscaled | Voice | Playback |
 | --- | --- | --- | --- | --- |
 | Desktop app (Electron), browsers | `<input type="file">` (`accept` per field; the camera through `capture`, offered only on a touch device), several files at once | canvas, JPEG, 2000 px long side | `getUserMedia` + Web Audio, 16 kHz PCM (`createWebPcmRecorder`), WAV written by the daemon | HTML audio: the device's own WAV copy, else the stored file fetched (`attachment.audio`) as an object URL |
-| Android | `ExponentImagePicker.launchImageLibraryAsync` / `launchCameraAsync` (+ `requestCameraPermissionsAsync`), `ExpoDocumentPicker.getDocumentAsync`, bytes through `new FileSystem.FileSystemFile(uri).base64()`: the calls a probe on the owner's phone made (Paseo 0.19.1, Expo SDK 57); one file per pick | `ExpoImageManipulator` (present; the call itself not verified) | `ExpoTwoWayAudio`, 16 kHz PCM (`createNativePcmRecorder`, the composer's engine), WAV written by the daemon | `ExpoAudio.AudioPlayer` on the stored file fetched (`attachment.audio`) into the app's cache (not verified) |
+| Android | `ExponentImagePicker.launchImageLibraryAsync` / `launchCameraAsync` (+ `requestCameraPermissionsAsync`), `ExpoDocumentPicker.getDocumentAsync`, bytes through `new FileSystem.FileSystemFile(uri).base64()`: the calls a probe on the owner's phone made (Paseo 0.19.1, Expo SDK 57); one file per pick | `ExpoImageManipulator` (present; the call itself not verified) | `ExpoTwoWayAudio`, 16 kHz PCM (`createNativePcmRecorder`, the composer's engine), WAV written by the daemon | Paseo's own audio output (`playAudio` of the plugin SDK) on the stored file fetched (`attachment.audio`); without it, `ExpoAudio.AudioPlayer` on a file in the app's cache |
 | iOS | the same Expo APIs, not verified | the same, not verified | the same, not verified | the same, not verified |
 
 The phone path is undocumented: plugin code reaches the app's own Expo modules through
@@ -1116,7 +1116,7 @@ elapsed, stop, cancel, and `onData` for raw audio) with one backend per platform
 recorder (`PcmRecorder`, see "Voice typing"): every `VoiceInput` recording is 16 kHz PCM streamed
 to the daemon side, which writes the WAV, with voice typing on or off (see "VoiceInput" under
 "Voice typing"). The file recorders (expo-audio's `.m4a` on a phone, `MediaRecorder`'s WebM in a
-browser) and expo-audio's player are gone: the phone has one microphone engine, which the
+browser) are gone (a phone plays through Paseo's own audio output, see "Playing a recording"): the phone has one microphone engine, which the
 composer's dictation shares, so one recorder that follows its rules is safer than two that do
 not know of each other. A recording interrupted (the app going to the background, the
 `VoiceInput` no longer drawn, the engine taken) stops at once and is held, never put in by itself
@@ -1489,19 +1489,43 @@ recording (a chunk or the finish refused, the dictation failed or was lost there
 presses "Keep it without the words" while the words are recognized, that copy is uploaded through
 `attachment.*` like a file, without its words, and the field says why (`salvaged`).
 
-**Playing a recording** (`client/state/playback.ts`, `test/recording-playback.test.ts`). Every
-device plays a `VoiceInput` recording, also after the app started again, on another device, and
-after it was continued: the desktop that made it plays its own WAV copy (an object URL); otherwise
-the device asks the daemon for the stored file in parts (`attachment.audio`: only an id the store
-gave for this form, only audio, at most 25 MB, 1 MB a request as base64, `fetchRecording` checks
-every part) and plays it from a file in the app's cache (a phone, `writeCacheFile`, expo-audio's
-`AudioPlayer`) or an object URL (HTML audio), once per recording and app session. A continued
-recording is a new file with a new id and is fetched as a whole: the device's copy of only its new
-part is not taken for it. Nothing plays while a recording runs on the device (the phone's audio
-engine is the composer's too): the button waits, a player lets go when a recording starts, and
-when the field is no longer drawn. (Before the one recorder, a phone played its own `.m4a`; that
-player is the same expo-audio `AudioPlayer`.) The cache file and expo-audio's player are not
-verified on a device.
+**Playing a recording** (`client/state/playback.ts`, `client/components/recording-player.tsx`,
+`test/recording-playback.test.ts`, `test/playback-route.test.ts`). Every device plays a
+`VoiceInput` recording, also after the app started again, on another device, and after it was
+continued, and the audio of a dictation held or waiting for review (see "Review after a stop"):
+the desktop that made a recording plays its own WAV copy (an object URL); otherwise the device asks
+the daemon for the bytes in parts (`attachment.audio` for a stored recording: only an id the store
+gave for this form, only audio, at most 25 MB; `dictation.audio` for a dictation's audio; 1 MB a
+request as base64, `fetchRecording` checks every part). How it plays (`playbackRoute`):
+
+- the desktop app and browsers: HTML audio on an object URL (play and pause);
+- a phone: Paseo's own audio output for plugins, `playAudio({ base64, mimeType })` of the plugin SDK
+  (`PluginClientContext`, kept by `client/state/host-audio.ts`). It is the path Paseo plays its own
+  audio files on (`playEncodedAudio` in Paseo's `audio-engine.native.ts`: `setAudioModeAsync`
+  with `playsInSilentMode`, expo-audio's `createAudioPlayer` on a cache file, a load or decode
+  failure rejected with its reason). It plays to the end: the button shows "playing" and cannot
+  pause;
+- a phone on a Paseo without `playAudio`: expo-audio's `AudioPlayer` on a file in the app's cache
+  (`writeCacheFile`), constructed with its four arguments.
+
+**Why phones did not play** (verified in the sources, not on the device): expo-audio SDK 57's
+`AudioPlayer` constructor takes `(source, updateInterval, keepAudioSessionActive,
+preferredForwardBufferDuration)` (`AudioModule.kt` and `AudioModule.swift`, expo-audio 57.0.5,
+the version Paseo 0.21.1 pins; its `createAudioPlayer` passes all four), and expo-modules-core
+57.0.23 requires every argument up to the last non-nullable one (`AnyFunction.requiredArgumentsCount`,
+`InvalidArgsNumberException`). The plugin passed three, so `new AudioPlayer(...)` threw "Received 3
+arguments, but 4 was expected"; the error was swallowed and the field said only "The recording
+cannot be played here." The audio session was not the cause: `ExpoTwoWayAudio` in dictation mode
+does not switch Android to `MODE_IN_COMMUNICATION`, and `releaseAudioSession` gives the focus
+back (`AudioEngine.kt`), and the WAV header is a plain 44-byte PCM header (16 kHz, mono, 16 bit)
+that ExoPlayer reads. A failure now says why under the field (`voice.cannotPlayDetail`,
+`voice.cannotFetch`), never nothing.
+
+What a device prepared is kept for the app session (`PlaybackCache`: at most 8 URIs, 2 files for
+Paseo's output). A continued recording is a new file with a new id and is fetched as a whole: the
+device's copy of only its new part is not taken for it. Nothing plays while a recording runs on the
+device (the phone's audio engine is the composer's too): the button waits, a player lets go when a
+recording starts, and when the field is no longer drawn. Playback on a phone is verified by hand.
 
 The answer quotes the transcript under the recording, from the daemon's own `meta.json`, never
 from the reference the device wrote (`voiceAnswer` in `shared/action/summary.ts`;

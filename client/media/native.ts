@@ -10,8 +10,8 @@
  * `requestCameraPermissionsAsync`, `ExpoDocumentPicker.getDocumentAsync`, `ExpoAudio`'s
  * `AudioRecorder` and `requestRecordingPermissionsAsync`, and
  * `new FileSystem.FileSystemFile(uri).base64()`. `ExpoImageManipulator` was present but not
- * called; `ExpoAudio.AudioPlayer` plays a recording from a file in the app's cache (not verified
- * on a device). (`ExpoAudio`'s recorder is no longer used: a `VoiceInput` records with
+ * called; `ExpoAudio.AudioPlayer` plays a recording from a file in the app's cache only on a
+ * Paseo without its own audio output for plugins (`playAudio`). (`ExpoAudio`'s recorder is no longer used: a `VoiceInput` records with
  * `ExpoTwoWayAudio`, below.) `ExponentImagePicker.getPendingResultAsync`
  * was listed on the device but not called; it and the file system calls of a lost pick
  * (`FileSystemFile.write` / `text` / `delete`, `FileSystemDirectory.listAsRecords`, the
@@ -76,11 +76,16 @@ export function nativeCapabilities(): MediaCapabilities {
     gallery: read && hasFunction(picker, "launchImageLibraryAsync"),
     camera: read && hasFunction(picker, "launchCameraAsync") && hasFunction(picker, "requestCameraPermissionsAsync"),
     files: read && hasFunction(documentPicker(), "getDocumentAsync"),
-    // A recording is the raw-audio recorder's (`nativePcmCapable`); it plays from a cache file of
-    // the stored WAV through expo-audio's player (`createNativePlayer`, `writeCacheFile`).
+    // A recording is the raw-audio recorder's (`nativePcmCapable`); it plays through Paseo's own
+    // audio output, else expo-audio's player on a cache file (`../sources.ts`, `playbackRouteHere`).
     record: nativePcmCapable(),
-    play: hasFunction(audioModule(), "AudioPlayer"),
+    play: nativeExpoPlayer(),
   };
+}
+
+/** Whether expo-audio's player is there (the fallback of a phone's playback). */
+export function nativeExpoPlayer(): boolean {
+  return hasFunction(audioModule(), "AudioPlayer");
 }
 
 /** The whole file through expo-file-system: the new `FileSystemFile` (verified), else the legacy module. */
@@ -416,21 +421,30 @@ function stamp(): string {
 }
 
 /**
- * Plays a local file through expo-audio's `AudioPlayer` (not verified on a device); null when it
- * cannot. The caller never plays while a recording runs (the phone's audio engine is the
- * composer's too) and releases the player when its field is no longer drawn.
+ * Plays a local file through expo-audio's `AudioPlayer`: the way a phone plays a recording only
+ * on a Paseo without its own audio output for plugins (`../state/host-audio.ts`). Throws with why
+ * it could not make one. The caller never plays while a recording runs (the phone's audio engine
+ * is the composer's too) and releases the player when its field is no longer drawn.
+ *
+ * The constructor takes four arguments in expo-audio SDK 57 (`AudioModule.kt` 57.0.5: source,
+ * update interval, keep the audio session active, preferred forward buffer duration; expo's
+ * `createAudioPlayer` passes all four), and every one up to the last non-nullable is required
+ * (expo-modules-core `AnyFunction.requiredArgumentsCount`). Three arguments made it throw
+ * "Received 3 arguments, but 4 was expected": no phone could play a recording.
  */
-export function createNativePlayer(uri: string): AudioPlayback | null {
+export function createNativePlayer(uri: string): AudioPlayback {
   const audio = audioModule();
-  if (!hasFunction(audio, "AudioPlayer")) return null;
-  const player: Native = attempt(() => new audio.AudioPlayer({ uri }, 500, false));
-  if (!player) return null;
+  if (!hasFunction(audio, "AudioPlayer")) throw new MediaError("unavailable", "expo-audio's player is not available.");
+  let player: Native;
+  try {
+    player = new audio.AudioPlayer({ uri }, 500, false, 0);
+  } catch (error) {
+    throw new MediaError("failed", error instanceof Error ? error.message : String(error));
+  }
   return {
     play() {
-      attempt(() => {
-        if (hasFunction(player, "seekTo") && player.currentTime > 0 && player.currentTime >= player.duration - 0.05) void player.seekTo(0);
-        player.play();
-      });
+      if (hasFunction(player, "seekTo") && player.currentTime > 0 && player.currentTime >= player.duration - 0.05) void player.seekTo(0);
+      player.play();
     },
     pause() {
       attempt(() => player.pause());

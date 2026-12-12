@@ -331,6 +331,10 @@
     "continueHint": "Records more after this recording: one recording and one transcript.",
     "uploading": "Uploading the recording, {{percent}} %",
     "cannotPlay": "The recording cannot be played here.",
+    "cannotPlayDetail": "The recording could not be played: {{detail}}",
+    "cannotFetch": "The recording could not be fetched from the computer that runs Paseo (it is gone, or the connection failed). Try again.",
+    "playing": "Playing the recording",
+    "loading": "Loading the recording",
     "noneHere": "Recording is not available on this device. Record it in Paseo's message box instead."
   },
   "voiceTyping": {

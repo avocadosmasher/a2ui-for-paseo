@@ -2,9 +2,9 @@
  *
  * Record, stop (or it stops by itself at `maxSeconds`), and the recording goes into the field: its
  * reference is written to the bound path with `setValue`, one edit of one path. Recording again
- * replaces it once the new one is stored; removing it writes null. A recording made in the desktop
- * app or a browser can be played here; other devices show its length and size (the audio lives on
- * the daemon).
+ * replaces it once the new one is stored; removing it writes null. Every device plays it
+ * (`./recording-player.tsx`): the desktop that made it from its own copy, any other from the
+ * stored file fetched from the daemon.
  *
  * One recorder on every platform: the raw-audio recorder (`PcmRecorder`: the phone's
  * `ExpoTwoWayAudio`, the desktop's Web Audio) through the voice typing controller
@@ -34,9 +34,9 @@ import { Text, View } from "react-native";
 import { attachmentJson, formatDuration, readAttachmentRef, voiceSeconds } from "../../shared/attachments";
 import { continuableRecording, type DictationTarget } from "../../shared/dictation";
 import { evaluateSafe, evaluateString } from "../../shared/eval/evaluate";
-import { createPlayer, mediaCapabilities, playableUri } from "../media/sources";
-import { fetchRecording, playback } from "../state/playback";
-import type { AudioPlayback, RecordedAudio } from "../media/types";
+import { mediaCapabilities } from "../media/sources";
+import { fetchRecording } from "../state/playback";
+import type { RecordedAudio } from "../media/types";
 import { msg, say, type Message } from "../message";
 import { dictation } from "../state/dictation-instance";
 import { useRenderContext, useSelectableText } from "../renderer/context";
@@ -46,6 +46,7 @@ import { subscribeUploads, uploads, uploadsVersion } from "../state/uploads-inst
 import { ActionButton, Detail, ProgressBar, SquareButton, Thumbnail } from "./attachment-parts";
 import { recordingDetail, voicePhase } from "./attachment-logic";
 import { DictationLine, DictationListener, HeldChoiceRow, useFieldDictation } from "./DictationButton";
+import { PlayButton, useRecordingPlayer, type RecordingSource } from "./recording-player";
 import { problemMessage, transcriptLine } from "./dictation-logic";
 import { boundPath, CheckMessages, useFailingChecks, useInputName, useShownLabel } from "./shared";
 import type { ComponentProps } from "./types";
@@ -66,10 +67,7 @@ export function VoiceInputComponent({ def, scope, a11y }: ComponentProps) {
   const pending = uploads.uploadsOf(fieldKey);
   const upload = pending[pending.length - 1] ?? null;
   const caps = useMemo(mediaCapabilities, []);
-  const [playing, setPlaying] = useState(false);
-  const [fetching, setFetching] = useState(false);
   const [notice, setNotice] = useState<Message | null>(null);
-  const player = useRef<{ uri: string; playback: AudioPlayback } | null>(null);
   const latest = useRef(value);
   latest.current = value;
 
@@ -88,24 +86,22 @@ export function VoiceInputComponent({ def, scope, a11y }: ComponentProps) {
   const mounted = useRef(true);
 
   // Never playing while a recording runs on this device (a phone's audio engine is the composer's
-  // too): the player lets go when one starts here or elsewhere, and when the recording changes.
+  // too): the player lets go when one starts here or elsewhere, when the recording changes and
+  // when the field is no longer drawn (`useRecordingPlayer`). The copy this device made (the
+  // desktop), else the stored bytes fetched from the daemon (a phone, another device, the app
+  // started again, a recording continued).
   const recordingHere = spoken.active || spoken.elsewhere || spoken.view.phase === "starting";
-  const stopPlayback = () => {
-    player.current?.playback.release();
-    player.current = null;
-    setPlaying(false);
-  };
-  useEffect(() => {
-    if (recordingHere) stopPlayback();
-  }, [recordingHere]);
-  const refId = ref?.id ?? null;
-  useEffect(
-    () => () => {
-      player.current?.playback.release();
-      player.current = null;
-    },
-    [refId],
-  );
+  const ask = uploadTransport?.audio;
+  const source: RecordingSource | null = ref
+    ? {
+        key: ref.id,
+        localUri: uploads.previewOf(ref.id) ?? null,
+        ...(ref.durationMs !== undefined ? { durationMs: ref.durationMs } : {}),
+        fetch: async () => (ask ? fetchRecording(ask, { agentId, surfaceId, id: ref.id }) : null),
+      }
+    : null;
+  const player = useRecordingPlayer(source, recordingHere);
+  const stopPlayback = player.stop;
 
   // No longer drawn while recording (the row scrolled away, the form went): the recording is held;
   // one still starting is cancelled (nothing was recorded yet).
@@ -114,8 +110,6 @@ export function VoiceInputComponent({ def, scope, a11y }: ComponentProps) {
     return () => {
       mounted.current = false;
       void dictation.interrupt(fieldKeyRef.current, "voice");
-      player.current?.playback.release();
-      player.current = null;
     };
   }, []);
 
@@ -184,51 +178,6 @@ export function VoiceInputComponent({ def, scope, a11y }: ComponentProps) {
   };
 
   const transcript = ref ? transcriptLine(ref) : null;
-  /**
-   * Plays the recording: the copy this device made (the desktop), else the stored bytes fetched
-   * from the daemon (a phone, another device, the app started again, a recording continued) as a
-   * cache file or an object URL (`../state/playback.ts`). Never while a recording runs here.
-   */
-  const togglePlay = async () => {
-    if (!ref || recordingHere) return;
-    const current = player.current;
-    if (playing && current) {
-      current.playback.pause();
-      setPlaying(false);
-      return;
-    }
-    const id = ref.id;
-    const ask = uploadTransport?.audio;
-    setFetching(true);
-    const uri =
-      uploads.previewOf(id) ??
-      (await playback.prepare(id, async () => {
-        if (!ask) return null;
-        const got = await fetchRecording(ask, { agentId, surfaceId, id });
-        return got ? playableUri(id, got.bytes, got.mimeType) : null;
-      }));
-    if (!mounted.current) return;
-    setFetching(false);
-    // A recording started meanwhile, or the field holds another one now.
-    if (dictation.holder() !== null || readAttachmentRef(latest.current)?.id !== id) return;
-    if (!uri) {
-      setNotice(msg("voice.cannotPlay"));
-      return;
-    }
-    if (player.current?.uri !== uri) {
-      player.current?.playback.release();
-      const created = createPlayer(uri);
-      player.current = created ? { uri, playback: created } : null;
-    }
-    if (!player.current) {
-      setNotice(msg("voice.cannotPlay"));
-      return;
-    }
-    player.current.playback.play();
-    setPlaying(true);
-    // The player's end is not reported the same way everywhere: the length says it.
-    setTimeout(() => setPlaying(false), Math.max(1000, ref.durationMs ?? 0));
-  };
 
   const phase = voicePhase({ recording: listening, asking: busy, upload, value });
   // A recording held (interrupted) on the daemon side, or the device's copy of a continuation held here.
@@ -254,9 +203,7 @@ export function VoiceInputComponent({ def, scope, a11y }: ComponentProps) {
             <Detail text={say(t, recordingDetail(ref))} theme={theme} selectable={selectable} />
             {transcript ? <Detail text={say(t, transcript)} theme={theme} selectable={selectable} /> : null}
           </View>
-          {caps.play ? (
-            <SquareButton icon={playing ? "Pause" : "Play"} label={t(playing ? "voice.pause" : "voice.play")} onPress={() => void togglePlay()} theme={theme} disabled={recordingHere || fetching} />
-          ) : null}
+          {caps.play ? <PlayButton player={player} theme={theme} t={t} disabled={recordingHere} /> : null}
           <SquareButton
             icon="X"
             label={t("voice.remove")}
@@ -265,8 +212,7 @@ export function VoiceInputComponent({ def, scope, a11y }: ComponentProps) {
             theme={theme}
             onPress={() => {
               if (!path || !target) return;
-              player.current?.playback.release();
-              player.current = null;
+              stopPlayback();
               setValue(path, null);
               uploads.forget(target, ref.id);
             }}
@@ -356,6 +302,11 @@ export function VoiceInputComponent({ def, scope, a11y }: ComponentProps) {
         }}
       />
       <DictationListener fieldKey={fieldKey} />
+      {player.notice ? (
+        <Text selectable={selectable} accessibilityLiveRegion="polite" style={{ color: theme.colors.statusDanger, fontSize: FONT_SMALL }}>
+          {say(t, player.notice)}
+        </Text>
+      ) : null}
       {notice ? (
         <Text selectable={selectable} accessibilityLiveRegion="polite" style={{ color: theme.colors.statusDanger, fontSize: FONT_SMALL }}>
           {say(t, notice)}

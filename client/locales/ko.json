@@ -331,6 +331,10 @@
     "continueHint": "이 녹음 뒤에 이어서 녹음합니다. 녹음 하나, 받아쓴 내용 하나로 합쳐집니다.",
     "uploading": "녹음 업로드 중, {{percent}} %",
     "cannotPlay": "이 기기에서는 녹음을 재생할 수 없습니다.",
+    "cannotPlayDetail": "녹음을 재생하지 못했습니다: {{detail}}",
+    "cannotFetch": "Paseo가 실행 중인 컴퓨터에서 녹음을 가져오지 못했습니다(녹음이 없어졌거나 연결이 실패했습니다). 다시 시도하세요.",
+    "playing": "녹음 재생 중",
+    "loading": "녹음 불러오는 중",
     "noneHere": "이 기기에서는 녹음할 수 없습니다. 대신 Paseo 메시지 입력창에서 녹음하세요."
   },
   "voiceTyping": {

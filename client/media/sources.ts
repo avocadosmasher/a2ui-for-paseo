@@ -6,15 +6,25 @@
  */
 import { AppState, Platform } from "react-native";
 import { createWebPcmRecorder, createWebPlayer, webObjectUrl, downscaleWebImage, pickWebFiles, releaseWebPreview, webCapabilities, webPcmCapable } from "../web";
-import { clearIntent, createNativePcmRecorder, createNativePlayer, writeCacheFile, nativeCapabilities, nativePcmCapable, pickNativeDocument, pickNativeImage, readPickIntent, recoverNativePick, type PickPlace } from "./native";
+import { clearIntent, createNativePcmRecorder, createNativePlayer, writeCacheFile, nativeCapabilities, nativeExpoPlayer, nativePcmCapable, pickNativeDocument, pickNativeImage, readPickIntent, recoverNativePick, type PickPlace } from "./native";
 import { shouldRecover, type PickIntent } from "./pending-pick";
 import { diag } from "../diag/camera-diag"; // DIAG
-import type { AudioPlayback, MediaCapabilities, PcmRecorder, PickedFile } from "./types";
+import { hostPlayAudio } from "../state/host-audio";
+import { playbackRoute, type PlaybackRoute } from "../state/playback";
+import { MediaError, type AudioPlayback, type MediaCapabilities, type PcmRecorder, type PickedFile } from "./types";
 
 export type PickSource = "gallery" | "camera" | "files";
 
 export function mediaCapabilities(): MediaCapabilities {
-  return Platform.OS === "web" ? webCapabilities() : nativeCapabilities();
+  if (Platform.OS === "web") return webCapabilities();
+  const caps = nativeCapabilities();
+  return { ...caps, play: playbackRouteHere() !== "none" };
+}
+
+/** How this device plays a recording (`playbackRoute`). */
+export function playbackRouteHere(): PlaybackRoute {
+  if (Platform.OS !== "web" && Platform.OS !== "ios" && Platform.OS !== "android") return "none";
+  return playbackRoute({ web: Platform.OS === "web", hostPlayAudio: hostPlayAudio() !== null, expoPlayer: Platform.OS !== "web" && nativeExpoPlayer() });
 }
 
 /**
@@ -125,9 +135,15 @@ export function releasePreview(uri: string): void {
   if (Platform.OS === "web") releaseWebPreview(uri);
 }
 
-/** Plays a recording from a URI `playableUri` or the recorder made: HTML audio, or expo-audio's player on a phone. */
-export function createPlayer(uri: string): AudioPlayback | null {
-  return Platform.OS === "web" ? createWebPlayer(uri) : createNativePlayer(uri);
+/**
+ * Plays a recording from a URI `playableUri` or the recorder made: HTML audio, or expo-audio's
+ * player on a phone without Paseo's own audio output. Throws a `MediaError` with why it cannot.
+ */
+export function createPlayer(uri: string): AudioPlayback {
+  if (Platform.OS !== "web") return createNativePlayer(uri);
+  const player = createWebPlayer(uri);
+  if (!player) throw new MediaError("unavailable", "This browser has no audio player.");
+  return player;
 }
 
 /**
@@ -138,5 +154,5 @@ export function createPlayer(uri: string): AudioPlayback | null {
 export async function playableUri(id: string, bytes: Uint8Array, mimeType: string): Promise<string | null> {
   if (Platform.OS === "web") return webObjectUrl(bytes, mimeType);
   const extension = mimeType === "audio/wav" || mimeType === "audio/x-wav" ? "wav" : mimeType === "audio/mp4" ? "m4a" : mimeType === "audio/webm" ? "webm" : "audio";
-  return writeCacheFile(`a2ui-for-paseo-recording-${id.replace(/[^0-9a-f]/g, "")}.${extension}`, bytes);
+  return writeCacheFile(`a2ui-for-paseo-recording-${id.replace(/[^0-9a-z]/g, "")}.${extension}`, bytes);
 }
