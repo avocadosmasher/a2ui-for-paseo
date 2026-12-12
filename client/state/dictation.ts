@@ -397,7 +397,9 @@ export class DictationController {
     }
     // The upload shows the recording from now on (and plays it here).
     session.previewUri = null;
-    this.step(session, { type: "final", text: "", note: { reason: "salvaged", detail: problem.detail ?? problem.reason } });
+    // The why: the daemon side's words, else its reason; nothing more when the user chose it.
+    const detail = problem.detail ?? (problem.reason === "salvaged" ? undefined : problem.reason);
+    this.step(session, { type: "final", text: "", note: { reason: "salvaged", ...(detail ? { detail } : {}) } });
   }
 
   /**

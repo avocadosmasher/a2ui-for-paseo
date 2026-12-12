@@ -494,6 +494,8 @@ describe("cancelling while the words are recognized", () => {
     await t.controller.cancel("memo");
     expect(kept).toHaveLength(1);
     expect(t.controller.viewOf("memo")).toMatchObject({ phase: "done", note: { reason: "salvaged" } });
+    // The user chose it: no reason to add.
+    expect(t.controller.viewOf("memo").note!.detail).toBeUndefined();
   });
 });
 
