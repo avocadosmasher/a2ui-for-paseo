@@ -29,6 +29,8 @@ agent ──a2ui_render({messages} | {express})──▶ server/tool/render-tool
    │                                         │   writes the edit into the row (all devices see it)
    │       a picked file ──▶ RPC attachment.begin/chunk/finish ─▶ server/attachments/ (bytes on disk;
    │                          the reference it returns is written to the field like any edit)
+   │       voice typing: 16 kHz PCM ──▶ RPC dictation.start/chunk/finish ─▶ server/dictation/ ─▶ Paseo's
+   │                          dictation on the daemon (internal client); text back on dictation.events
    │       Button action.event ──▶ RPC surface.submit ─▶ server/surfaces/submit.ts
    │                                         │   checks @checks + revision, builds the spec
    │                                         │   `action` message (shared/action), locks the row
@@ -58,6 +60,7 @@ agent ──a2ui_render({messages} | {express})──▶ server/tool/render-tool
 | `shared/eval/` | Binding resolution, coercion, `@checks` evaluation; `probe.ts` (which expressions of a component fail), `reads.ts` (which data paths an expression reads) | shared core |
 | `shared/functions/` | One module per catalog function group + `registry.ts`; `expression.ts` is the `formatString` parser; `regex-dialect.ts` parses and vets `regex` patterns and `regex-engine.ts` matches them (never the JavaScript `RegExp`) | **B-1** (add remaining functions) |
 | `shared/surface/` | Surface state, reducer for the four messages, tree helpers, render walk and render plan (`walk.ts`), the limits shared by server and client (`limits.ts`) | shared core |
+| `shared/pcm.ts`, `shared/dictation.ts` | Voice typing: the PCM format of Paseo's dictation, resampling, chunks, WAV (`pcm.ts`); the reasons, the snapshot the daemon side sends, the states of one dictation and where the final text goes in a field (`dictation.ts`); see "Voice typing" | shared core |
 | `shared/attachments.ts` | The attachment reference of `AttachmentInput` / `VoiceInput` (`readAttachmentRef`), limits, chunk framing (`encodeChunk`), sizes and lengths, image scaling, stored file names, image sniffing; the same on the daemon and every device | shared core |
 | `shared/date-range.ts` | Whole days and periods of whole days (`parseDay`, `spanDays`: both ends count) for `DateRangeInput`, the same on the server (validation, answer summary) and on the client (the picker) | shared core |
 | `shared/text/` | Markdown helpers: `toMarkdownSubset` (what `Text` hands to the Markdown renderer), `stripMarkdown`; `question.ts` (a `Question`'s title as a name, and when an input's label only repeats it) | shared core |
@@ -69,9 +72,10 @@ agent ──a2ui_render({messages} | {express})──▶ server/tool/render-tool
 | `client/components/` | One file per catalog component + `registry.ts` (a renderer table per catalog; `catalog-dispatch.ts` decides which catalog a component is looked up in); unknown types render `Placeholder.tsx`; `text-field-logic.ts` holds every decision of `TextField` and its large editor as pure functions, `open-choice-logic.ts` those of `OpenChoicePicker`, `question-logic.ts` those of `Question` (what is folded, when an input's label is drawn), `date-range-logic.ts` those of `DateRangeInput` (the two-tap selection, disabled days, its texts); `calendar.tsx` (the field, buttons, month header and day grid both date pickers draw); `check-text.ts` (what a failing check says), `datetime-text.ts` (dates and times of the plugin's own UI) | **B-1** |
 | `client/renderer/` | Row renderers, surface view, `Node` (dispatch, accessibility, error boundary), child lists; `frame-policy.ts` (which components are always framed); `ReviewFrame` (changes and conflicts around any component; `change-mark.ts` decides how a changed value is marked), `ReviewPanel` (acknowledge control, every unresolved conflict, with its choices when its field does not show them, change history) with `NoticeQuote` (the whole text of a removed edit, to copy; its decisions are in `notice-quote.ts`); `FieldEditor` (the large text editor, one per form) | shared core / **B-2** |
 | `client/state/` | `useSurfaceSession` (submit/unlock/acknowledge/resolve calls); `outbox.ts` (unsaved edits per surface, outside React: debounced save, ordered requests, retry, flush); `save-policy.ts` (what a rejection means for the edits); `rpc-message.ts` (the message for a refused request, from its code); `seen.ts` (reporting a form as drawn); `review.ts` reads what needs review from the row; `inline-conflicts.ts` + `useDrawnConflicts.ts` (which conflicts show their choices next to their field, per form); `useFieldEditor.ts` + `editor-memory.ts` (which field the large editor is open on); `other-text-memory.ts` (the text of a deselected free-text row of an `OpenChoicePicker`, kept on the device only); `capacity.ts` (the "almost full" notice); `uploads.ts` (uploads of attachment fields, outside React, and the thumbnails this device picked) | **B-2** |
-| `client/media/` | The device side of attachment fields: `types.ts` (picked file, recorder, player, capabilities), `sources.ts` (one API, the platform chosen at run time), `native.ts` (iOS and Android through the app's Expo modules, undocumented, see "AttachmentInput and VoiceInput"); the web side is in `client/web.ts` | **B-1** |
+| `client/media/` | The device side of attachment fields: `types.ts` (picked file, recorder, player, capabilities), `sources.ts` (one API, the platform chosen at run time), `native.ts` (iOS and Android through the app's Expo modules, undocumented, see "AttachmentInput and VoiceInput"; the raw-audio recorder of voice typing through `ExpoTwoWayAudio`, see "Voice typing"); the web side is in `client/web.ts` | **B-1** |
 | `client/transform.ts` | Hides the raw tool-call row of the render tool | shared core |
 | `server/surfaces/` | Store (per-agent queue + rebuild), drafts, submit/lock/unlock, timeline sync (`commitRecord`: row first, then memory); `changes.ts` (plans agent updates and user edits with change tracking, as copies), `review.ts` (seen, acknowledge, resolve conflict) | **B-2** |
+| `server/dictation/` | Voice typing on the daemon side: `rpc.ts` (the setting, the requests, the subscription), `sessions.ts` (one dictation per id, chunks forwarded in order, snapshots, a `VoiceInput` recording kept and saved), `recordings.ts` (the recording as WAV with its transcript in the attachment store), `engine.ts` (what a recognizer must offer), `daemon-link.ts` (Paseo's dictation through Paseo's internal daemon client: the one undocumented dependency, isolated here), `host-require.d.ts` | shared core |
 | `server/attachments/` | `store.ts` (files on disk under the plugin's data folder, chunks, limits, retention, `sweep`), `rpc.ts` (the upload requests), `fields.ts` (what a submit checks and sends: references, paths, image blocks), `node-api.d.ts` (the few Node APIs used, declared like `client/web.ts` declares the DOM) | shared core |
 | `server/validation/` | `validate.ts` (the pipeline), `guards.ts` (size, depth, deadline), `explain.ts` (precise messages), `schemas.ts` + `gate.ts` (official schemas and both catalogs, applied node by node, each component against the catalog it resolves to), `surface-checks.ts` (depth, reachability, expansion, media URLs, expressions) | shared core |
 | `server/formats/` | Tool input schema (`input.ts`: `messages` or `express`), the Express compiler wrapper (`express.ts`: one catalog, or both for a program that uses the mix-in component, then normalised) and a scanner for what the compiler does not report (`express-scan.ts`) | **B-3** |
@@ -1077,9 +1081,9 @@ bound value holds references (`shared/attachments.ts`):
 
 `kind` is `image`, `file` or `audio`; a recording adds `durationMs`. `id` is 24 hex digits the
 daemon chose when the upload began; a path is never in a reference. A reader ignores keys it
-does not know and reads `transcript` when it is a string, so a later version that transcribes
-recordings can add it to the reference without breaking a stored form or an older device (the
-answer then quotes it under the recording). `value` is a `DataBinding`, an allowed common type,
+does not know and reads `transcript` when it is a string: a recording made with voice typing
+carries the words Paseo's speech recognition heard (see "Voice typing"), and a stored form or an
+older device is not broken by it (the answer then quotes it under the recording). `value` is a `DataBinding`, an allowed common type,
 so any validator that follows the catalog refuses a literal there; the catalog still validates
 against the official `catalog_definition.json` and the official Express compiler and prompt
 generator read it (`test/attachments.test.ts`, `test/express-vendor.test.ts`).
@@ -1099,11 +1103,9 @@ The phone path is undocumented: plugin code reaches the app's own Expo modules t
 `globalThis.expo.modules` (`client/media/native.ts`), and any Paseo update may change that.
 Every module and function is feature-detected and every call wrapped; a failure says what went
 wrong in the field. The recorder is a small interface (`VoiceRecorder`: permission, start,
-elapsed, stop, cancel, and `onData` for raw audio), so a backend that streams PCM to the daemon's
-speech-to-text (Paseo's own dictation uses `ExpoTwoWayAudio` and 16 kHz PCM, which this version
-does not touch) can be added without changing the component. A recording stops when the app goes
-to the background, and is kept; the recorder and Paseo's composer dictation are not otherwise
-coordinated.
+elapsed, stop, cancel, and `onData` for raw audio); voice typing adds a raw-audio backend of it
+(`PcmRecorder`, see "Voice typing"). A recording stops when the app goes to the background, and is
+kept; the file recorder and Paseo's composer dictation are not otherwise coordinated.
 
 **Transport.** A plugin RPC carries binary data only as its whole input (a top-level
 `Uint8Array`), and the relay caps a frame at 32 MiB (Android closes a send over 16 MiB). So a
@@ -1178,6 +1180,122 @@ Limits: the pickers, the camera, the recorder, the thumbnails and playback are v
 a device; on a phone one file per pick; the browser cancel event is not reported everywhere (the
 dialog then simply closes); a removed file is deleted from the daemon at once even if the removal
 is later undone by a conflict choice (the submit then says the file is gone).
+
+### Voice typing
+
+**What.** An experimental setting, Settings > Plugins > A2UI for Paseo > "Voice typing
+(experimental)" ("음성 입력 (실험)"), off by default, host-scoped (`shared/voice-typing-settings.ts`,
+registered by `server/dictation/rpc.ts`; `test/settings-registered.test.ts`). When it is on and
+Paseo's dictation answers, text fields get a microphone button, and a `VoiceInput` recording gets
+its words. Both use Paseo's own speech recognition on the computer that runs Paseo: the plugin
+adds no recognizer, model or cloud service. The settings screen says whether it answers, and why
+not (`client/settings/VoiceTypingSettings.tsx`).
+
+**The A2UI spec is untouched.** The button is renderer behaviour of `TextField` (`shortText`,
+`longText`) and of the free-text row of `OpenChoicePicker`: the field still writes one string
+with `setValue`, its definition and the catalog are what they were. A `number` or `obscured` field
+has no button (a password is never sent to speech recognition). `VoiceInput` is the plugin's own
+component; its reference gains the optional `transcript` its readers already accepted.
+
+**How it works.**
+
+```text
+device: PcmRecorder (16 kHz 16-bit mono PCM)
+   │  phone: ExpoTwoWayAudio (the app's one native audio engine, the composer's dictation engine)
+   │  desktop app, browsers: getUserMedia + Web Audio, resampled to 16 kHz (Pcm16Resampler)
+   │  PcmChunker: 250 ms chunks; ChunkSender: one request at a time, in order, a backlog joined
+   ▼
+RPC dictation.start {sessionId, target} ─ dictation.chunk (binary, encodeChunk(id, seq)) ─ dictation.finish {finalSeq}
+   ▼
+plugin server: server/dictation/sessions.ts ── server/dictation/daemon-link.ts
+   │  its own session on the daemon, as Paseo's CLI opens one:
+   │  @getpaseo/client/node/lean createLeanHostClient(<paseo.pid listen>, local credential)
+   │  startDictationStream / sendDictationStreamChunk (base64) / finishDictationStream
+   ▼
+Paseo daemon: dictation_stream_* → the speech engine chosen in Paseo's settings
+   │  _partial (per closed segment, about every 15 s) and _final
+   ▼
+subscription dictation.events {sessionId}: whole snapshots {state, text, ref?, reason?, detail?}
+```
+
+- A device starts a dictation with an id it chose (24 hex digits). The daemon side refuses
+  before any audio is taken when the setting is off, when Paseo's dictation is off or its model
+  is missing, or when the daemon cannot be reached; the field says why
+  (`client/components/dictation-logic.ts`, `voiceTyping.reason.*`).
+- One dictation holds the microphone at a time (`client/state/dictation.ts`, outside React, so a
+  row that scrolls away or an editor that closes does not lose the words). The field is
+  read-only while its dictation runs, so the words are its only writer; the final text goes in
+  once (`bindWriter`): at the caret of the editor that started it (dock, page or dialog: the same
+  echo guard, writes and free-text bridge as typing), else at the caret of the inline field (on a
+  phone, appended), else as soon as the field is drawn. `insertTranscript` adds a space where
+  words meet (none in Chinese or Japanese) and keeps a `shortText` on one line. Partial text is
+  shown under the field, never written into it, so drafts and conflicts see one edit.
+- Where: the web's inline `shortText`/`longText` field and free-text row (a button left of the
+  expand button); on every platform the large editor (beside the dock's input, under the page's
+  and the dialog's). On a phone the inline field stays a press target (the phone input rule).
+- Snapshots are whole, so a device that subscribes again (a reconnect, a field drawn again) gets
+  the latest. The daemon side stops a dictation whose device is silent for a minute, keeps a
+  result for ten, and drops audio beyond the dictation's length (`VoiceInput.maxSeconds`, 300 s
+  in a text field) plus 2 s. A request has a 30 s limit (Paseo's plugin runtime), so `finish`
+  answers at once and the text follows on the subscription.
+- The phone's audio engine is shared with Paseo's composer and voice mode. The recorder
+  (`createNativePcmRecorder`) does not start while the engine records (`isRecording`: the
+  composer is dictating), starts with `startDictation`, and when done stops the capture
+  (`toggleRecording(false)`) and hands the audio session back (`releaseAudioSession`). It never
+  calls `tearDown`: the app counts its own holders and frees the engine when the last lets go;
+  freeing it here could pull it from under the composer. A dictation stops when the app goes to
+  the background, and when the engine stops recording without being asked (`onRecordingChange`).
+
+**VoiceInput.** With voice typing available, a recording is made by the raw-audio recorder through
+the same controller (`target: voice`). The daemon side keeps the chunks it forwards and, at the
+end, saves them as one WAV file (`pcmToWav`, 32 KB per second, 600 s at most is 19.2 MB, under the
+25 MB a recording may have) with the transcript in its `meta.json`; the reference it hands back
+goes into the field like a finished upload (`uploads.adopt`). WAV rather than the `.m4a` of the
+file recorder: the phone has one microphone engine, and a second recorder (expo-audio) cannot
+take the microphone while `ExpoTwoWayAudio` streams; the WAV is the exact audio the recognizer
+heard, and nothing is uploaded twice (the audio already went to the daemon while it was
+recorded). If recognition fails midway, the recording is still saved, without words, and the
+field says so (`no_transcript`). If voice typing cannot start, the field says why and records
+the `.m4a` file as before. The browser keeps its own copy to play it here; a phone shows the
+length and the transcript.
+
+The answer quotes the transcript under the recording, from the daemon's own `meta.json`, never
+from the reference the device wrote (`voiceAnswer` in `shared/action/summary.ts`;
+`test/dictation-server.test.ts`). The legend says that a transcript is what speech recognition
+heard and may contain mistakes.
+
+**The internal dependency, and its risk.** The plugin SDK has no speech API. Paseo's composer
+streams PCM over its WebSocket (`dictation_stream_start` / `_chunk` / `_finish`, answered with
+`_ack`, `_partial`, `_final`, `_error`: `packages/protocol/src/messages.ts` in Paseo v0.21.1), and
+Paseo's CLI opens a daemon session with the local credential (`packages/cli/src/utils/client.ts`).
+`server/dictation/daemon-link.ts` does the same with the daemon's own copies of
+`@getpaseo/client/node/lean` and `@getpaseo/server/daemon-files`: the plugin's install has neither
+(`npm ci --omit=dev`), and the `require` Paseo hands a server bundle resolves any name it does not
+serve itself from the daemon's install (`runtimeRequire` in Paseo's `bundle-evaluator.ts`), so the
+client always matches the daemon. The names are built at run time so the bundler leaves them to
+the host. Every module, function and capability is looked up first; anything missing makes voice
+typing "unavailable" with the reason, and nothing there can stop the rest of the plugin. The
+connection opens on the first request while the setting is on and closes after two minutes
+without a dictation; it shows in Paseo as a client named "A2UI for Paseo (voice typing)". Any
+Paseo update may break this; the setting's hint says so. Verified on Paseo 0.21.1 (Windows): the
+plugin compiled by Paseo's own compiler, its server bundle evaluated by Paseo's evaluator, a
+synthesized English recording transcribed by the local Parakeet v2 model.
+
+**Privacy.** The audio goes from the device to the plugin's server and to Paseo's daemon on the
+user's computer, nowhere else by the plugin. Paseo transcribes it with the engine the user chose
+in Paseo's settings (Voice > Dictation > Speech-to-text): a local model on that computer, or
+OpenAI only if the user configured OpenAI there. A text field's audio is not kept by the plugin;
+a `VoiceInput` recording is kept like any attachment (see "Storage, kept for, privacy" above).
+Paseo itself keeps debug copies of dictation audio only when the `DICTATION_DEBUG_AUDIO_DIR` environment variable is set on the daemon (`server/agent/dictation-debug.ts` in Paseo).
+
+**Korean.** Paseo's default local model (Parakeet v2) is English only. A multilingual model is
+chosen in Paseo: Settings > (the host) > Voice > Dictation > Speech-to-text > Local > a model
+such as SenseVoice (Chinese, Cantonese, English, Japanese, Korean), Whisper Base or Turbo, or
+Dolphin, downloaded there. The local models detect the language themselves.
+
+Tests: `test/pcm.test.ts`, `test/dictation-logic.test.ts`, `test/dictation-ui-logic.test.ts`,
+`test/dictation-controller.test.ts`, `test/dictation-server.test.ts`. The microphone on each
+device, the button's place and the editor's caret are verified by hand.
 
 ## Agent updates on a form in use
 
