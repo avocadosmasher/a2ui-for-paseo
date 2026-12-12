@@ -6,9 +6,9 @@
  * in front.
  */
 import { AppState, Platform } from "react-native";
-import { createPcmRecorder } from "../media/sources";
+import { createPcmRecorder, releasePreview } from "../media/sources";
 import { DictationController } from "./dictation";
-import { uploads } from "./uploads";
+import { uploads } from "./uploads-instance";
 
 export const dictation = new DictationController({
   createRecorder: (keepAudio) => createPcmRecorder({ keepAudio }),
@@ -20,6 +20,7 @@ export const dictation = new DictationController({
     return () => subscription.remove();
   },
   adopt: (key, ref, previewUri) => uploads.adopt(key, ref, previewUri),
+  releasePreview,
 });
 
 /** For `useSyncExternalStore`: stable functions. */

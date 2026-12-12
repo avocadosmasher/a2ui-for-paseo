@@ -1,5 +1,6 @@
 /**
- * Uploads of attachment fields, outside React (rows are virtualised and a form moves to a new
+ * Uploads of attachment fields, outside React (the one registry of an app session:
+ * `./uploads-instance.ts`) (rows are virtualised and a form moves to a new
  * row when a turn ends; an upload must survive both, like the outbox's edits).
  *
  * One upload: `attachment.begin` (the daemon checks the field's limits and gives the id), the
@@ -14,7 +15,13 @@
  * a running one stops it and tells the daemon to delete what arrived.
  *
  * The thumbnail of an image this device picked is kept here by the attachment's id, in memory
- * (`previewOf`); other devices, and this one after a restart, show the name and size.
+ * (`previewOf`); other devices, and this one after a restart, show the name and size. A preview
+ * is let go of (`releasePreview`: a browser's object URL is revoked) when its upload is removed
+ * or its file is.
+ *
+ * Every await of an upload is followed by a check that the user did not remove it meanwhile; a
+ * removal before the daemon gave the id still tells the daemon to delete what began, so its
+ * bytes stop counting against the form's limit at once.
  */
 import { CHUNK_BYTES, chunkCount, chunkRange, encodeChunk, type AttachmentKind, type AttachmentRef } from "../../shared/attachments";
 import type { UploadRpcResult } from "../../shared/protocol/rpc";
@@ -63,6 +70,7 @@ function thrown(error: unknown): Message {
 }
 
 export class UploadRegistry {
+  private readonly releasePreview: (uri: string) => void;
   private readonly entries = new Map<string, Entry[]>();
   private readonly finished = new Map<string, AttachmentRef[]>();
   private readonly previews = new Map<string, string>();
@@ -70,6 +78,10 @@ export class UploadRegistry {
   private readonly snapshots = new Map<string, readonly PendingUpload[]>();
   private version = 0;
   private counter = 0;
+
+  constructor(options: { releasePreview?: (uri: string) => void } = {}) {
+    this.releasePreview = options.releasePreview ?? (() => undefined);
+  }
 
   subscribe(listener: () => void): () => void {
     this.listeners.add(listener);
@@ -172,12 +184,16 @@ export class UploadRegistry {
     entry.cancelled = true;
     this.entries.set(fieldKey, list.filter((candidate) => candidate !== entry));
     this.changed(fieldKey);
+    if (entry.previewUri) this.releasePreview(entry.previewUri);
+    // Before `begin` answered there is no id yet: `run` tells the daemon when it comes.
     if (entry.id) this.forget(entry.target, entry.id);
   }
 
   /** Tells the daemon that the user removed an attachment (it deletes a file it never sent to the agent). */
   forget(target: Pick<UploadTarget, "transport" | "agentId" | "surfaceId">, id: string): void {
+    const preview = this.previews.get(id);
     this.previews.delete(id);
+    if (preview) this.releasePreview(preview);
     void target.transport.remove({ agentId: target.agentId, surfaceId: target.surfaceId, id }).catch(() => undefined);
   }
 
@@ -207,8 +223,11 @@ export class UploadRegistry {
       });
       if (!begun.ok || !begun.id) return fail(failureOf(begun));
       entry.id = begun.id;
+      // Removed while `begin` was under way: the daemon deletes what began.
+      if (entry.cancelled) return this.forget(target, begun.id);
       const total = chunkCount(file.size, CHUNK_BYTES);
       for (let index = 0; index < total; index += 1) {
+        // `cancel` told the daemon already (the id was known).
         if (entry.cancelled) return;
         const { start, end } = chunkRange(index, file.size, CHUNK_BYTES);
         const frame = encodeChunk(begun.id, index, await file.read(start, end));
@@ -242,10 +261,3 @@ export class UploadRegistry {
     }
   }
 }
-
-/** The one registry of this app session. */
-export const uploads = new UploadRegistry();
-
-/** For `useSyncExternalStore`: stable functions, so a field does not subscribe again on every render. */
-export const subscribeUploads = (listener: () => void): (() => void) => uploads.subscribe(listener);
-export const uploadsVersion = (): number => uploads.getVersion();

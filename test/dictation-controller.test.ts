@@ -496,3 +496,33 @@ describe("cancelling while the words are recognized", () => {
     expect(t.controller.viewOf("memo")).toMatchObject({ phase: "done", note: { reason: "salvaged" } });
   });
 });
+
+describe("the recording made here, for playback", () => {
+  it("goes to the field with the stored recording, and is let go of when the dictation ends without one", async () => {
+    const released: string[] = [];
+    const adopted: (string | null)[] = [];
+    const mic = fakeRecorder({ audioSize: 3244 });
+    const controller = new DictationController({
+      createRecorder: () => mic.recorder,
+      onBackground: () => () => undefined,
+      adopt: (_key, _ref, preview) => adopted.push(preview),
+      releasePreview: (uri) => released.push(uri),
+    });
+    const target: DictationTarget = { kind: "voice", agentId: "a", surfaceId: "s", componentId: "memo", maxSeconds: 60 };
+    const { transport } = fakeTransport();
+    await controller.start({ key: "memo", role: "voice", target, transport, maxSeconds: 60 });
+    let id = controller.sessionIdOf("memo")!;
+    await controller.stop("memo");
+    controller.onSnapshot("memo", id, { state: "done", text: "", ref: { id: "0123456789abcdef01234567", name: "v.wav", mimeType: "audio/wav", size: 44, kind: "audio" } });
+    expect(adopted).toEqual(["blob:preview"]);
+    expect(released).toEqual([]);
+
+    // Ended without a recording to show (here: refused, and nowhere to keep it).
+    controller.forget("memo");
+    await controller.start({ key: "memo", role: "voice", target, transport, maxSeconds: 60 });
+    id = controller.sessionIdOf("memo")!;
+    await controller.stop("memo");
+    controller.onSnapshot("memo", id, { state: "failed", text: "", reason: "not_stored" });
+    expect(released).toEqual(["blob:preview"]);
+  });
+});

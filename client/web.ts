@@ -127,6 +127,16 @@ export function pickWebFiles(accept: string, options: { capture?: boolean; multi
   });
 }
 
+/** Lets go of a preview this module made: a browser object URL is revoked; anything else is left alone. */
+export function releaseWebPreview(uri: string): void {
+  if (Platform.OS !== "web" || !uri.startsWith("blob:")) return;
+  try {
+    dom().URL?.revokeObjectURL?.(uri);
+  } catch {
+    // Already revoked.
+  }
+}
+
 /** An image downscaled to `IMAGE_MAX_SIDE` on its long side as JPEG (a canvas); the file itself when it is small or cannot be decoded. */
 export async function downscaleWebImage(file: PickedFile): Promise<PickedFile> {
   const g = dom();
@@ -147,7 +157,10 @@ export async function downscaleWebImage(file: PickedFile): Promise<PickedFile> {
     const jpeg: Dom = await new Promise((done) => canvas.toBlob(done, "image/jpeg", 0.85));
     if (!jpeg) return file;
     const name = `${file.name.replace(/\.[A-Za-z0-9]{1,8}$/, "")}.jpg`;
-    return blobFile(jpeg, name, "image/jpeg", g.URL.createObjectURL(jpeg), { width: target.width, height: target.height });
+    const scaled = blobFile(jpeg, name, "image/jpeg", g.URL.createObjectURL(jpeg), { width: target.width, height: target.height });
+    // The original's preview is replaced by the downscaled one's.
+    if (file.previewUri) releaseWebPreview(file.previewUri);
+    return scaled;
   } catch (error) {
     console.warn("[a2ui-for-paseo] could not downscale the image; uploading it as it is:", error);
     return file;

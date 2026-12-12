@@ -81,6 +81,8 @@ export interface DictationDeps {
   onBackground(listener: () => void): () => void;
   /** Hands a stored `VoiceInput` recording to the field (the upload registry). */
   adopt(key: string, ref: AttachmentRef, previewUri: string | null): void;
+  /** Lets go of a recording made here for playback that nothing took (a browser's object URL). */
+  releasePreview?(uri: string): void;
   now?(): number;
 }
 
@@ -346,6 +348,8 @@ export class DictationController {
         (audio) => {
           session.audio = audio;
           session.previewUri = audio?.previewUri ?? null;
+          // Ended while it stopped: nothing will take the recording made here.
+          if (!isActive(session.view) && !session.rescuing) this.dropPreview(session);
           return audio;
         },
         // The audio sent so far still counts.
@@ -435,6 +439,7 @@ export class DictationController {
     // The daemon side ended it (its limit, an error), maybe while this device still recorded.
     if (!isActive(after)) this.release(session);
     if (after.phase === "done") this.deliver(session);
+    if (!isActive(after)) this.dropPreview(session);
     this.changed();
   }
 
@@ -462,6 +467,8 @@ export class DictationController {
     if (view.ref) {
       session.delivered = true;
       this.deps.adopt(session.key, view.ref, session.previewUri);
+      // The upload registry has it now.
+      session.previewUri = null;
       return;
     }
     const text = view.text ?? "";
@@ -521,10 +528,18 @@ export class DictationController {
     }
   }
 
+  /** The recording made here for playback, when the dictation ended and nothing took it. */
+  private dropPreview(session: Session): void {
+    const uri = session.previewUri;
+    session.previewUri = null;
+    if (uri) this.deps.releasePreview?.(uri);
+  }
+
   private step(session: Session, event: DictationEvent): void {
     const next = dictationStep(session.view, event);
     if (next === session.view) return;
     session.view = next;
+    if (!isActive(next)) this.dropPreview(session);
     this.changed();
   }
 

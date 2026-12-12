@@ -5,7 +5,7 @@
  * (`../web.ts`).
  */
 import { Platform } from "react-native";
-import { createWebPcmRecorder, createWebPlayer, createWebRecorder, downscaleWebImage, pickWebFiles, webCapabilities, webPcmCapable } from "../web";
+import { createWebPcmRecorder, createWebPlayer, createWebRecorder, downscaleWebImage, pickWebFiles, releaseWebPreview, webCapabilities, webPcmCapable } from "../web";
 import { createNativePcmRecorder, createNativePlayer, createNativeRecorder, nativeCapabilities, nativePcmCapable, pickNativeDocument, pickNativeImage } from "./native";
 import type { AudioPlayback, MediaCapabilities, PcmRecorder, PickedFile, VoiceRecorder } from "./types";
 
@@ -42,6 +42,14 @@ export function pcmCapable(): boolean {
 /** A raw 16 kHz PCM recorder for voice typing (`PcmRecorder`); null where the device has none. */
 export function createPcmRecorder(options: { keepAudio: boolean }): PcmRecorder | null {
   return Platform.OS === "web" ? createWebPcmRecorder(options) : createNativePcmRecorder(options);
+}
+
+/**
+ * Lets go of a preview URI this device made (a thumbnail, a recording to play here): a browser's
+ * object URL is revoked. A phone's previews are files in the app's cache, which the OS clears.
+ */
+export function releasePreview(uri: string): void {
+  if (Platform.OS === "web") releaseWebPreview(uri);
 }
 
 export function createPlayer(uri: string): AudioPlayback | null {

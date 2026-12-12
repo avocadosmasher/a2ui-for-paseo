@@ -134,13 +134,14 @@ function file(size: number, name = "a.bin"): PickedFile {
   return { name, mimeType: "application/octet-stream", size, previewUri: `file:///${name}`, read: async (start, end) => bytes.slice(start, end) };
 }
 
-function fakeTransport(options: { failChunkOnce?: number; refuseBegin?: UploadRpcResult } = {}) {
+function fakeTransport(options: { failChunkOnce?: number; refuseBegin?: UploadRpcResult; beginGate?: Promise<void> } = {}) {
   const received: number[] = [];
   const removed: string[] = [];
   let failed = false;
   let size = 0;
   const transport: UploadTransport = {
     async begin(input) {
+      if (options.beginGate) await options.beginGate;
       if (options.refuseBegin) return options.refuseBegin;
       size = input.size;
       return { ok: true, id: "0123456789abcdef01234567" };
@@ -209,5 +210,44 @@ describe("the upload registry", () => {
     registry.forget(target(transport), "0123456789abcdef01234567");
     await Promise.resolve();
     expect(removed).toEqual(["0123456789abcdef01234567"]);
+  });
+});
+
+describe("an upload stopped early, and the previews", () => {
+  it("stopped before the daemon gave it an id: the daemon still deletes what began, and no chunk is sent", async () => {
+    let open!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    const registry = new UploadRegistry();
+    const { transport, received, removed } = fakeTransport({ beginGate: gate });
+    const done = registry.start(target(transport), file(CHUNK_BYTES + 1), "file");
+    const [running] = registry.uploadsOf("agent\ns\n/docs");
+    registry.cancel("agent\ns\n/docs", running!.localId);
+    open();
+    await done;
+    await Promise.resolve();
+    expect(received).toEqual([]);
+    // Its quota on the daemon is freed at once, not an hour later by the sweep.
+    expect(removed).toEqual(["0123456789abcdef01234567"]);
+    expect(registry.hasFinished("agent\ns\n/docs")).toBe(false);
+  });
+
+  it("lets go of a preview when its upload is removed, or its file is", async () => {
+    const released: string[] = [];
+    const registry = new UploadRegistry({ releasePreview: (uri) => released.push(uri) });
+    const refused = fakeTransport({ refuseBegin: { ok: false, code: "too_large", reason: "surface_full" } });
+    await registry.start(target(refused.transport), file(10, "a.png"), "file");
+    registry.cancel("agent\ns\n/docs", registry.uploadsOf("agent\ns\n/docs")[0]!.localId);
+    expect(released).toEqual(["file:///a.png"]);
+
+    const { transport } = fakeTransport();
+    await registry.start(target(transport), file(10, "b.png"), "file");
+    // A finished upload keeps its preview for the field (the thumbnail, playback).
+    expect(released).toEqual(["file:///a.png"]);
+    expect(registry.previewOf("0123456789abcdef01234567")).toBe("file:///b.png");
+    registry.forget(target(transport), "0123456789abcdef01234567");
+    expect(released).toEqual(["file:///a.png", "file:///b.png"]);
+    expect(registry.previewOf("0123456789abcdef01234567")).toBeUndefined();
   });
 });

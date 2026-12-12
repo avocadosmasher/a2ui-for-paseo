@@ -18,7 +18,8 @@ import { mediaCapabilities, pickFiles, type PickSource } from "../media/sources"
 import { say, type Message } from "../message";
 import { useRenderContext, useSelectableText } from "../renderer/context";
 import { FONT_BODY, FONT_CAPTION, FONT_SMALL, leafMargin } from "../renderer/styles";
-import { subscribeUploads, uploads, uploadsVersion, type UploadTarget } from "../state/uploads";
+import type { UploadTarget } from "../state/uploads";
+import { subscribeUploads, uploads, uploadsVersion } from "../state/uploads-instance";
 import { ActionButton, Detail, ProgressBar, SquareButton, Thumbnail } from "./attachment-parts";
 import { attachmentRows, fieldButtons, mediaErrorMessage, refusalMessage, roomLeft, withAppended, withoutRef } from "./attachment-logic";
 import { boundPath, CheckMessages, useFailingChecks, useInputName, useShownLabel } from "./shared";

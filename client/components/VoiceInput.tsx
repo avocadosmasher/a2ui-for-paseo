@@ -23,13 +23,14 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "reac
 import { AppState, Text, View } from "react-native";
 import { attachmentJson, formatDuration, readAttachmentRef, voiceRefusal, voiceSeconds } from "../../shared/attachments";
 import { evaluateSafe, evaluateString } from "../../shared/eval/evaluate";
-import { createPlayer, createRecorder, mediaCapabilities } from "../media/sources";
+import { createPlayer, createRecorder, mediaCapabilities, releasePreview } from "../media/sources";
 import type { AudioPlayback, VoiceRecorder } from "../media/types";
 import { msg, say, type Message } from "../message";
 import { dictation } from "../state/dictation-instance";
 import { useRenderContext, useSelectableText } from "../renderer/context";
 import { FONT_BODY, FONT_CAPTION, FONT_SMALL, leafMargin } from "../renderer/styles";
-import { subscribeUploads, uploads, uploadsVersion, type UploadTarget } from "../state/uploads";
+import type { UploadTarget } from "../state/uploads";
+import { subscribeUploads, uploads, uploadsVersion } from "../state/uploads-instance";
 import { ActionButton, Detail, ProgressBar, SquareButton, Thumbnail } from "./attachment-parts";
 import { mediaErrorMessage, recordingClock, recordingDetail, recordingDone, refusalMessage, voicePhase } from "./attachment-logic";
 import { DictationLine, DictationListener, useFieldDictation } from "./DictationButton";
@@ -87,6 +88,7 @@ export function VoiceInputComponent({ def, scope, a11y }: ComponentProps) {
       const audio = await current.stop();
       const refused = voiceRefusal(audio);
       if (refused) {
+        if (audio.previewUri) releasePreview(audio.previewUri);
         if (mounted) setNotice(refusalMessage(refused, audio.name));
         return;
       }

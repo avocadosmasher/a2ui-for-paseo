@@ -83,3 +83,21 @@ describe("the phone's raw-audio recorder", () => {
     expect(calls).toContain("toggleRecording(false)");
   });
 });
+
+describe("previews in the browser", () => {
+  it("an object URL is revoked when its preview is let go of; other URIs are left alone", async () => {
+    platform.OS = "web";
+    const revoked: string[] = [];
+    const url = globalThis.URL as unknown as { revokeObjectURL(uri: string): void };
+    const original = url.revokeObjectURL;
+    url.revokeObjectURL = (uri: string) => void revoked.push(uri);
+    try {
+      const { releaseWebPreview } = await import("../client/web");
+      releaseWebPreview("blob:http://localhost/1234");
+      releaseWebPreview("file:///cache/photo.jpg");
+      expect(revoked).toEqual(["blob:http://localhost/1234"]);
+    } finally {
+      url.revokeObjectURL = original;
+    }
+  });
+});
