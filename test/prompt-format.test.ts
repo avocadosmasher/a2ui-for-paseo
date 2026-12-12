@@ -157,9 +157,10 @@ describe("prompt format setting", () => {
       }
     }
     expect(SUB_AGENT_RULE).toBe("If another agent started you, ask that agent in prose instead of showing a form, unless your instructions say to show the user a form.");
-    // The top-level hint, byte for byte: candidate B of the 56-run measurement.
+    // The top-level hint, byte for byte: candidate B of the 56-run measurement, with the
+    // sentence for visual changes adopted after the S5 re-measurement.
     expect(systemPromptHint("json")).toBe(
-      'Default to a form whenever you need the user\'s answer: call a2ui_render (written as A2UI JSON in "messages") for any question with options, even one; approval of a plan before you proceed; feedback per item on a review or list; 2+ decisions; or a visual value (size, colour, opacity; preview it live with StylePreview). Then end your turn; the answer arrives as the next user message. Prose is right only for open questions without options, updates that need no answer, and yes/no questions with an obvious answer (just proceed). If something changes afterwards, update the same form and ask again instead of proceeding. To show a form again, call it with only {"reopen":"<its surfaceId>"}; never retype the user\'s answers into it.',
+      'Default to a form whenever you need the user\'s answer: call a2ui_render (written as A2UI JSON in "messages") for any question with options, even one; approval of a plan before you proceed; feedback per item on a review or list; 2+ decisions; or a visual value (size, colour, opacity; preview it live with StylePreview). Before applying a visual change whose value you would have to guess (size, colour, weight, opacity, spacing), show candidates with StylePreview and a control, and apply the user\'s choice. Then end your turn; the answer arrives as the next user message. Prose is right only for open questions without options, updates that need no answer, and yes/no questions with an obvious answer (just proceed). If something changes afterwards, update the same form and ask again instead of proceeding. To show a form again, call it with only {"reopen":"<its surfaceId>"}; never retype the user\'s answers into it.',
     );
     expect(systemPromptHint("express")).toBe(systemPromptHint("json").replace('A2UI JSON in "messages"', 'A2UI Express in "express"'));
   });
@@ -355,26 +356,28 @@ describe("prompt texts", () => {
     // The hint names the tool: 498 and 500 characters (JSON, Express) as a2ui_review_render,
     // 491 and 493 since it is a2ui_render. The description does not name the tool and kept
     // its length (5000 and 4640). Candidate B of the 56-run measurement, which names every
-    // case a form is for and when prose is right: 731 and 733.
-    expect(systemPromptHint("json").length).toBe(731);
-    expect(systemPromptHint("express").length).toBe(733);
+    // case a form is for and when prose is right: 731 and 733. With the sentence for a
+    // visual change whose value would be guessed (187 characters, +188 with the space): 919
+    // and 921.
+    expect(systemPromptHint("json").length).toBe(919);
+    expect(systemPromptHint("express").length).toBe(921);
     // An agent started by another agent gets one more sentence (134 characters, +135 with the
-    // space): 866 and 868.
+    // space): 1054 and 1056.
     expect(SUB_AGENT_RULE.length).toBe(134);
     for (const format of ["json", "express"] as const) {
       expect(systemPromptHint(format, { subAgent: true })).toBe(`${systemPromptHint(format)} ${SUB_AGENT_RULE}`);
     }
-    expect(systemPromptHint("json", { subAgent: true }).length).toBe(866);
-    expect(systemPromptHint("express", { subAgent: true }).length).toBe(868);
-    // A Claude agent gets the tool's name there (141 characters, +142 with the space): 873 and
-    // 875; a Claude sub-agent both sentences, the sub-agent rule last: 1008 and 1010.
+    expect(systemPromptHint("json", { subAgent: true }).length).toBe(1054);
+    expect(systemPromptHint("express", { subAgent: true }).length).toBe(1056);
+    // A Claude agent gets the tool's name there (141 characters, +142 with the space): 1061 and
+    // 1063; a Claude sub-agent both sentences, the sub-agent rule last: 1196 and 1198.
     expect(CLAUDE_HINT_SUFFIX.length).toBe(141);
     for (const format of ["json", "express"] as const) {
       expect(systemPromptHint(format, { provider: "claude" })).toBe(`${systemPromptHint(format)} ${CLAUDE_HINT_SUFFIX}`);
       expect(systemPromptHint(format, { provider: "claude", subAgent: true })).toBe(`${systemPromptHint(format)} ${CLAUDE_HINT_SUFFIX} ${SUB_AGENT_RULE}`);
     }
-    expect(systemPromptHint("json", { provider: "claude" }).length).toBe(873);
-    expect(systemPromptHint("json", { provider: "claude", subAgent: true }).length).toBe(1008);
+    expect(systemPromptHint("json", { provider: "claude" }).length).toBe(1061);
+    expect(systemPromptHint("json", { provider: "claude", subAgent: true }).length).toBe(1196);
   });
 
   it("name the tool as Claude Code lists it, for Claude agents only", () => {

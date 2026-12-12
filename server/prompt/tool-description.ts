@@ -319,9 +319,13 @@ export const CLAUDE_HINT_SUFFIX = `Here the tool is ${CLAUDE_TOOL_NAME}; if it i
  * to approve and a visual change went to prose, AskUserQuestion or a guessed edit); with this
  * one 5 and 6 of 6, gemini 6 of 6 with both, and no model showed a form where prose was right.
  * Turning Claude Code's tool search off changed nothing (Sonnet 3 of 6 either way), so the
- * Claude sentence names the tool and how to load it instead.
+ * Claude sentence names the tool and how to load it instead. The one miss left, Sonnet editing
+ * the CSS with guessed values for "make the headings lighter", is what the sentence "Before
+ * applying a visual change whose value you would have to guess..." is for: re-measured on that
+ * scenario alone, Sonnet, Opus and gemini each showed a StylePreview form with it (Sonnet edited
+ * the file without it), and Sonnet still answered a status question in prose.
  */
 export function systemPromptHint(format: PromptFormat = "json", options: { subAgent?: boolean; provider?: string } = {}): string {
-  const hint = `Default to a form whenever you need the user's answer: call ${RENDER_TOOL_NAME} (${HINT_FORMAT[format]}) for any question with options, even one; approval of a plan before you proceed; feedback per item on a review or list; 2+ decisions; or a visual value (size, colour, opacity; preview it live with StylePreview). Then end your turn; the answer arrives as the next user message. Prose is right only for open questions without options, updates that need no answer, and yes/no questions with an obvious answer (just proceed). If something changes afterwards, update the same form and ask again instead of proceeding. To show a form again, call it with only {"reopen":"<its surfaceId>"}; never retype the user's answers into it.`;
+  const hint = `Default to a form whenever you need the user's answer: call ${RENDER_TOOL_NAME} (${HINT_FORMAT[format]}) for any question with options, even one; approval of a plan before you proceed; feedback per item on a review or list; 2+ decisions; or a visual value (size, colour, opacity; preview it live with StylePreview). Before applying a visual change whose value you would have to guess (size, colour, weight, opacity, spacing), show candidates with StylePreview and a control, and apply the user's choice. Then end your turn; the answer arrives as the next user message. Prose is right only for open questions without options, updates that need no answer, and yes/no questions with an obvious answer (just proceed). If something changes afterwards, update the same form and ask again instead of proceeding. To show a form again, call it with only {"reopen":"<its surfaceId>"}; never retype the user's answers into it.`;
   return [hint, ...(options.provider === "claude" ? [CLAUDE_HINT_SUFFIX] : []), ...(options.subAgent ? [SUB_AGENT_RULE] : [])].join(" ");
 }

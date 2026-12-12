@@ -193,16 +193,19 @@ without edits. Express signatures follow the official positional order (a test c
 `@a2ui/agent`'s prompt generator); `weight` and `checks` are left out and checks are taught as
 trailing `?fn(...)` arguments. Both texts carry the same form-writing rules and one equivalent
 example (a test checks that they are valid and produce the same answer summary). Tests cap the
-sizes: JSON 7046 characters, Express 6150 (6934 and 6038 before the first line named every case a form is for, 6872 and 5973 before the StylePreview rule named the weights, 6243 and 5572 before `AttachmentInput` and `VoiceInput`, 5891 and 5336 before `DateRangeInput`, 5445 and 4962 before `StylePreview`); the hint is 731 characters
-(JSON) and 733 (Express), 866 and 868 for a sub-agent; a Claude agent's is 142 longer (873 and
-875, 1008 and 1010 for a Claude sub-agent).
+sizes: JSON 7046 characters, Express 6150 (6934 and 6038 before the first line named every case a form is for, 6872 and 5973 before the StylePreview rule named the weights, 6243 and 5572 before `AttachmentInput` and `VoiceInput`, 5891 and 5336 before `DateRangeInput`, 5445 and 4962 before `StylePreview`); the hint is 919 characters
+(JSON) and 921 (Express), 1054 and 1056 for a sub-agent; a Claude agent's is 142 longer (1061
+and 1063, 1196 and 1198 for a Claude sub-agent).
 
 Decisions recorded here:
 
 - **When to show a form: the hint and the first line name every case.** The hint (`systemPromptHint`)
   says "Default to a form whenever you need the user's answer" and lists the cases: any question
   with options, even one; approving a plan before proceeding; feedback per item; 2+ decisions; a
-  visual value previewed with `StylePreview`. It says when prose is right (open questions without
+  visual value previewed with `StylePreview`. One sentence is for visual changes: "Before applying
+  a visual change whose value you would have to guess (size, colour, weight, opacity, spacing),
+  show candidates with StylePreview and a control, and apply the user's choice." It says when
+  prose is right (open questions without
   options, updates that need no answer, a yes/no question with an obvious answer) and keeps the
   end-your-turn, update-the-same-form and reopen sentences. The description's first line
   (`PURPOSE`) names the same cases. A Claude agent (`provider` "claude") gets one more sentence
@@ -220,7 +223,13 @@ Decisions recorded here:
   showed a form in a prose case (0 over-use with either hint). Turning Claude Code's tool search
   off (`ENABLE_TOOL_SEARCH=false`) made no difference with the earlier hint (Sonnet 3 of 6), so
   the deferred schema was not the cause and the Claude sentence only names the tool and how to
-  load it. The text costs 240 more characters per session (491 -> 731).
+  load it. The visual-change sentence was added for the one miss left, Sonnet editing the CSS for
+  "make the headings lighter", and measured on that scenario alone (2026-12-12, Paseo 0.21.1, one
+  run each): without it Sonnet edited the file again, Opus and gemini showed a form; with it all
+  three showed a form with two `StylePreview`s (Opus used the numeric weights, Sliders from 300 to
+  900). With the final text Sonnet still asked the single question with a form and answered the
+  status question (line counts) in prose. The text costs 428 more characters per session than
+  the earlier hint (491 -> 919).
 
 - **`OpenChoicePicker` is taught as one rule, not as a signature.** It is always present (there
   is no handshake in which the agent could learn the catalog) and cost 272 characters in JSON and
