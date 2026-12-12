@@ -80,7 +80,7 @@ import { LABEL_SEPARATOR, type Shown } from "../../shared/i18n/text";
 import { shownChecks } from "../components/check-text";
 import { echoedOtherText, otherEditorName, otherRowLabel, writeOtherText } from "../components/open-choice-logic";
 import { DictationLine, MicButton, placeOfField, startTextDictation, useDictationWriter, useFieldDictation } from "../components/DictationButton";
-import { dictatable } from "../components/dictation-logic";
+import { caretPlaced, caretReported, dictatable, NO_CARET, type CaretMemory, type CaretSelection } from "../components/dictation-logic";
 import { FieldFooter, SafeIcon } from "../components/shared";
 import {
   counterOf,
@@ -301,7 +301,8 @@ function EditorBody({
 
   // The input owns its text (see the file comment). `mounted` is the text it starts from;
   // a new `key` mounts it again when it has to show a text it did not type.
-  const [mounted, setMounted] = useState(() => ({ key: 0, text: session.text }));
+  // `caret`: where the input is to put its caret once mounted (after dictated words went in).
+  const [mounted, setMounted] = useState<{ key: number; text: string; caret?: number }>(() => ({ key: 0, text: session.text }));
   const echo = useRef<EditorEcho | null>(null);
   if (echo.current === null) echo.current = startEditorEcho(session.text);
   const modelText = session.text;
@@ -351,16 +352,25 @@ function EditorBody({
   const dictation = useFieldDictation(fieldKey);
   const micShown =
     fieldKey !== null && dictatable({ variant: session.other ? "other" : variant, available: voiceTyping?.available ?? false, capable: true, editable: view.editable });
-  const caret = useRef<{ start: number; end: number } | null>(null);
+  // Where the next words go: the caret after the last ones, so pressing the microphone again goes
+  // on from there. The input mounted again with the new text reports a selection of its own while
+  // it settles (`caretReported` ignores it), and the caret is placed in it (`placeCaret`).
+  const caret = useRef<CaretMemory>(NO_CARET);
+  const ownInput = useRef<NativeTextInput | null>(null);
+  const input = inputRef ?? ownInput;
   useDictationWriter(fieldKey, "editor", (spoken) => {
     if (!view.editable || session.path === null) return false;
     const current = echo.current ?? startEditorEcho(modelText);
-    const next = insertTranscript(current.shown, caret.current, spoken, session.singleLine);
-    caret.current = { start: next.caret, end: next.caret };
+    const next = insertTranscript(current.shown, caret.current.caret, spoken, session.singleLine);
+    caret.current = caretPlaced(next.caret, Date.now());
     onChangeText(next.text);
-    setMounted((previous) => ({ key: previous.key + 1, text: next.text }));
+    setMounted((previous) => ({ key: previous.key + 1, text: next.text, caret: next.caret }));
     return true;
   });
+  useEffect(() => {
+    if (mounted.caret === undefined) return;
+    placeCaret(input.current, { start: mounted.caret, end: mounted.caret });
+  }, [mounted.key]);
   const mic = micShown && fieldKey !== null ? <MicButton fieldKey={fieldKey} name={fullName} role="editor" /> : null;
 
   // The read-only text's scroller: the SDK's in the host's dialog, React Native's on the page
@@ -450,11 +460,11 @@ function EditorBody({
         <DockRow dock={dock} bottom={multiline} done={<MicAndDone mic={mic} done={<DoneButton editable onPress={done} alignSelf="center" />} />}>
         <TextInput
           key={mounted.key}
-          ref={inputRef}
+          ref={input}
           defaultValue={mounted.text}
           onChangeText={onChangeText}
           onSelectionChange={(event) => {
-            caret.current = event.nativeEvent.selection;
+            caret.current = caretReported(caret.current, event.nativeEvent.selection, Date.now(), dictation.active);
           }}
           editable={!dictation.active}
           placeholder={placeholder}
@@ -600,6 +610,20 @@ function DoneButton({ editable, onPress, alignSelf }: { editable: boolean; onPre
 
 /** The page turns with the device, like the app (React Native's iOS `Modal` is portrait only by default). */
 const PAGE_ORIENTATIONS = ["portrait", "portrait-upside-down", "landscape", "landscape-left", "landscape-right"] as const;
+
+/**
+ * Puts the caret of a mounted input at `selection`: React Native's `setSelection` on iOS and
+ * Android, the DOM's `setSelectionRange` on the web (react-native-web hands back the element).
+ */
+function placeCaret(node: unknown, selection: CaretSelection): void {
+  const target = node as { setSelection?: (start: number, end: number) => void; setSelectionRange?: (start: number, end: number) => void } | null;
+  try {
+    if (typeof target?.setSelection === "function") target.setSelection(selection.start, selection.end);
+    else if (typeof target?.setSelectionRange === "function") target.setSelectionRange(selection.start, selection.end);
+  } catch {
+    // The input is gone; the next words go at the caret remembered here.
+  }
+}
 
 /**
  * Focuses the input of a phone editor whose `Modal` was just shown, so one tap opens the keyboard.

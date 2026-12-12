@@ -1304,8 +1304,16 @@ subscription dictation.events {sessionId}: whole snapshots {state, text, ref?, r
   once (`bindWriter`): at the caret of the editor that started it (dock, page or dialog: the same
   echo guard, writes and free-text bridge as typing), else at the caret of the inline field (on a
   phone, appended), else as soon as the field is drawn. `insertTranscript` adds a space where
-  words meet (none in Chinese or Japanese) and keeps a `shortText` on one line. Partial text is
-  shown under the field, never written into it, so drafts and conflicts see one edit.
+  words meet (none after a line break, none in Chinese or Japanese) and keeps a `shortText` on one
+  line. Partial text is shown under the field, never written into it, so drafts and conflicts see
+  one edit.
+- The caret after the words: the large editor (dock, page, desktop dialog) mounts its input again
+  with the new text and puts the caret right after the inserted words (`setSelection`, on the web
+  `setSelectionRange`), so pressing the microphone again goes on from there. The input mounted
+  again reports a selection of its own while it settles (its start, or wherever the platform put
+  the caret), which used to become the place of the next words; for `CARET_SETTLE_MS` a report
+  other than the placed caret is ignored, and while a dictation runs the caret stays where the
+  microphone was pressed (`caretPlaced`, `caretReported`, `test/dictation-caret.test.ts`).
 - Where: the web's inline `shortText`/`longText` field and free-text row (a button left of the
   expand button); on every platform the large editor, always immediately left of "Done" and
   centred on it (`MicAndDone`): in the dock's input row, in the page's header bar (also on the

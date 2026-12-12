@@ -128,3 +128,49 @@ export function heldChoices(kind: "text" | "voice"): HeldChoice[] {
     { action: "discard", label: "voiceTyping.discardHeld", hint: "voiceTyping.discardHeldHint", primary: false },
   ];
 }
+
+// ---------------------------------------------------------------------------------------
+// The caret the next dictated words go to (the large editor: dock, page, desktop dialog)
+
+export interface CaretSelection {
+  start: number;
+  end: number;
+}
+
+/**
+ * Where the next dictated words go in the large editor's input (`caret`), and the caret the
+ * editor placed itself after the last words went in (`placed`, while the input settles).
+ */
+export interface CaretMemory {
+  caret: CaretSelection | null;
+  placed: { selection: CaretSelection; at: number } | null;
+}
+
+export const NO_CARET: CaretMemory = { caret: null, placed: null };
+
+/**
+ * How long after placing the caret a different selection the input reports is taken as its own
+ * (the input mounted again with the new text reports its start, or wherever the platform put the
+ * caret, before or after it was placed), not as the user's move.
+ */
+export const CARET_SETTLE_MS = 400;
+
+/** Dictated words went in: the caret goes right after them (`insertTranscript`'s `caret`). */
+export function caretPlaced(caret: number, now: number): CaretMemory {
+  const selection = { start: caret, end: caret };
+  return { caret: selection, placed: { selection, at: now } };
+}
+
+/**
+ * The input reported a selection. While a dictation runs the caret stays where the microphone
+ * was pressed (the input is read-only; the words go there). Right after the editor placed the
+ * caret, a different report is the input settling and is ignored; the report of the placed caret
+ * ends the settling. Otherwise the report is the user's move.
+ */
+export function caretReported(memory: CaretMemory, reported: CaretSelection, now: number, dictating: boolean): CaretMemory {
+  if (dictating) return memory;
+  const placed = memory.placed;
+  const same = placed !== null && placed.selection.start === reported.start && placed.selection.end === reported.end;
+  if (placed !== null && !same && now - placed.at < CARET_SETTLE_MS) return memory;
+  return { caret: { start: reported.start, end: reported.end }, placed: null };
+}
