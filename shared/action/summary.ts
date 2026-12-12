@@ -132,8 +132,12 @@ function attachmentAnswer(node: VisitedNode, name: string, resolve: AttachmentRe
 function voiceAnswer(node: VisitedNode, name: string, resolve: AttachmentResolver | undefined): string[] {
   const ref = readAttachmentRef(evaluateSafe(node.component.value, node.scope).value);
   if (!ref) return [`${name}: (no recording)`];
-  const line = `${name}: voice recording ${fileLine(ref, resolve?.(ref))}`;
-  return ref.transcript !== undefined ? [line, `transcript: ${quoteTyped(ref.transcript)}`] : [line];
+  const facts = resolve?.(ref);
+  const line = `${name}: voice recording ${fileLine(ref, facts)}`;
+  // On a submit the daemon's facts word it: the transcript its speech recognition stored with
+  // the file (voice typing), never one a device wrote into the reference.
+  const transcript = facts ? facts.stored?.transcript : ref.transcript;
+  return transcript !== undefined ? [line, `transcript: ${quoteTyped(transcript)}`] : [line];
 }
 
 /**

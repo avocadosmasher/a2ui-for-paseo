@@ -75,6 +75,8 @@ export interface StoredMeta {
   size: number;
   kind: AttachmentKind;
   durationMs?: number;
+  /** A `VoiceInput` recording's words, as Paseo's speech recognition heard them (voice typing). */
+  transcript?: string;
   /** The file's name in its folder. */
   file: string;
   createdAt: string;
@@ -113,6 +115,7 @@ interface Upload {
 function refOf(meta: StoredMeta): AttachmentRef {
   const ref: AttachmentRef = { id: meta.id, name: meta.name, mimeType: meta.mimeType, size: meta.size, kind: meta.kind };
   if (meta.durationMs !== undefined) ref.durationMs = meta.durationMs;
+  if (typeof meta.transcript === "string") ref.transcript = meta.transcript;
   return ref;
 }
 
@@ -232,6 +235,36 @@ export class AttachmentStore {
     };
     await this.writeMeta(upload.dir, meta);
     this.uploads.delete(id);
+    return refOf(meta);
+  }
+
+  /**
+   * Stores a whole file at once (a `VoiceInput` recording the daemon side wrote from the PCM it
+   * received for voice typing, with its transcript). The same limits as an upload: the caller
+   * has checked the field's; the form's total is checked here.
+   */
+  async saveFile(input: BeginInput, bytes: Uint8Array, surfaceLimit: number, transcript?: string | null): Promise<AttachmentRef> {
+    if ((await this.surfaceBytes(input.agentId, input.surfaceId)) + bytes.length > surfaceLimit) {
+      throw new AttachmentError("too_large", "surface_full", "This form holds as many attached bytes as it may; remove a file first.");
+    }
+    const id = randomBytes(12).toString("hex");
+    const dir = this.itemDir(input.agentId, input.surfaceId, id);
+    await mkdir(dir, { recursive: true });
+    const file = storedFileName(input.name, input.mimeType);
+    await writeFile(join(dir, file), bytes);
+    const meta: StoredMeta = {
+      version: 1,
+      id,
+      name: input.name,
+      mimeType: input.mimeType,
+      size: bytes.length,
+      kind: input.kind,
+      ...(input.durationMs !== undefined ? { durationMs: input.durationMs } : {}),
+      ...(typeof transcript === "string" ? { transcript } : {}),
+      file,
+      createdAt: new Date(this.now()).toISOString(),
+    };
+    await this.writeMeta(dir, meta);
     return refOf(meta);
   }
 

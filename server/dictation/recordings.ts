@@ -1,0 +1,55 @@
+/**
+ * Where a `VoiceInput` recording made with voice typing goes: the form's attachment store, as a
+ * WAV file of the PCM the device streamed, with the transcript in its `meta.json`. The same rules
+ * as an upload (`../attachments/rpc.ts`): the form exists and is open, the component is a
+ * `VoiceInput` of it, the file within the size limit and the form's total. Checked before the
+ * recording starts and again when it is saved (the form may have been submitted meanwhile).
+ */
+import { isVoiceInput } from "../../shared/a2ui/catalogs";
+import { MAX_SURFACE_BYTES, voiceRefusal, type AttachmentRef } from "../../shared/attachments";
+import type { DictationProblem } from "../../shared/dictation";
+import { AttachmentError, type AttachmentStore } from "../attachments/store";
+import type { PaseoApi } from "../surfaces/record";
+import type { SurfaceStore } from "../surfaces/store";
+import { DictationFailure } from "./engine";
+import type { RecordingSink, VoiceTarget } from "./sessions";
+
+/** `voice-2026-12-12-153012.wav`, from this computer's clock. */
+export function recordingName(at: Date): string {
+  const two = (value: number) => String(value).padStart(2, "0");
+  return `voice-${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())}-${two(at.getHours())}${two(at.getMinutes())}${two(at.getSeconds())}.wav`;
+}
+
+export function recordingSink(surfaces: SurfaceStore, paseo: PaseoApi, files: AttachmentStore): RecordingSink {
+  const check = (target: VoiceTarget): Promise<DictationProblem | null> =>
+    surfaces.run(paseo, target.agentId, async (agent): Promise<DictationProblem | null> => {
+      const record = agent.surfaces.get(target.surfaceId);
+      if (!record) return { reason: "not_stored", detail: "This form no longer exists." };
+      if (record.status !== "open") return { reason: "not_stored", detail: "This form was submitted." };
+      const component = record.state.components[target.componentId];
+      if (!component || !isVoiceInput(component, record.state.catalogId)) return { reason: "not_stored", detail: "This form has no such voice field (the agent may have changed it)." };
+      return null;
+    });
+  return {
+    check,
+    async save(target, wav, durationMs, transcript): Promise<AttachmentRef> {
+      const refused = await check(target);
+      if (refused) throw new DictationFailure(refused);
+      const tooBig = voiceRefusal({ mimeType: "audio/wav", size: wav.length });
+      if (tooBig) throw new DictationFailure({ reason: "not_stored", detail: "The recording is larger than a voice field takes." });
+      try {
+        const ref = await files.saveFile(
+          { agentId: target.agentId, surfaceId: target.surfaceId, name: recordingName(new Date()), mimeType: "audio/wav", size: wav.length, kind: "audio", durationMs },
+          wav,
+          MAX_SURFACE_BYTES,
+          transcript,
+        );
+        console.log(`[a2ui-for-paseo] agent ${target.agentId}: stored a voice-typed recording ${ref.id} (${wav.length} bytes${transcript === null ? ", no transcript" : ""}) for ${target.surfaceId}`);
+        return ref;
+      } catch (error) {
+        if (error instanceof AttachmentError) throw new DictationFailure({ reason: "not_stored", detail: error.message });
+        throw error;
+      }
+    },
+  };
+}

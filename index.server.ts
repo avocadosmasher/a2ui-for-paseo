@@ -13,6 +13,7 @@ import {
 } from "./shared/protocol/rpc";
 import { beginAttachment, chunkAttachment, finishAttachment, removeAttachment } from "./server/attachments/rpc";
 import { AttachmentStore, SWEEP_INTERVAL_MS, dataRoot } from "./server/attachments/store";
+import { registerDictation } from "./server/dictation/rpc";
 import { registerHooks } from "./server/hooks";
 import { registerPromptSettings } from "./server/settings";
 import { saveDraft } from "./server/surfaces/drafts";
@@ -48,7 +49,10 @@ export default function contribute(server: PluginServerContext) {
   server.handle(attachmentChunkRpc, (input) => chunkAttachment(files, input));
   server.handle(attachmentFinishRpc, (input) => finishAttachment(files, input));
   server.handle(attachmentRemoveRpc, (input) => removeAttachment(files, input));
+  // Voice typing (experimental, off by default): registers its setting, requests and subscription.
+  const disposeDictation = registerDictation(server, store, files);
   return () => {
+    disposeDictation();
     clearInterval(sweeper);
     settings.dispose();
   };

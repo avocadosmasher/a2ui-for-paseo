@@ -30,7 +30,7 @@ export const TYPED_CHOICE_LEGEND =
  * the prompt of every other form stays exactly as it was.
  */
 export const ATTACHMENT_LEGEND =
-  'An attached file is listed with its name as given (quoted), type, size and the absolute path where it is saved on this machine; open it from there. "image N" marks a file that is also attached to this message as its N-th image. A voice recording gives its length and the path of the audio file.';
+  'An attached file is listed with its name as given (quoted), type, size and the absolute path where it is saved on this machine; open it from there. "image N" marks a file that is also attached to this message as its N-th image. A voice recording gives its length and the path of the audio file; a transcript under it is what speech recognition heard and may contain mistakes.';
 
 /** Appended when the host refused the image blocks and the answer went without them. */
 export const IMAGES_NOT_ATTACHED = "(The images could not be attached to this message; open them from the paths above.)";
