@@ -260,7 +260,7 @@ describe("phone input rule: the docked input", () => {
     expect(body).toContain("const dockBounds = dockInputBounds(dimensions.height, phoneKeyboard);");
     expect(body).toContain("{ flex: 1, minHeight: dockBounds.min, maxHeight: dockBounds.max }");
     expect(body).toContain("{...(dock ? { ...editorKeyboard(variant), ...(multiline ? null : { onSubmitEditing: done }) } : null)}");
-    expect(body).toContain('<DockRow dock={dock} bottom={multiline} done={<DoneButton editable onPress={done} alignSelf="center" />}>');
+    expect(body).toContain('<DockRow dock={dock} bottom={multiline} done={<MicAndDone mic={mic} done={<DoneButton editable onPress={done} alignSelf="center" />} />}>');
     // The same uncontrolled input and echo guard (IME), and the same writes, masked for a password.
     expect(body).toContain("defaultValue={mounted.text}");
     expect(body).toContain("key={mounted.key}");
@@ -269,6 +269,24 @@ describe("phone input rule: the docked input", () => {
     expect(body).toContain("if (!other) return setValue(path, value, masked ? { masked: true } : undefined);");
     expect(body).toContain("if (otherEditorBridge.write(surfaceKey, path, value)) return;");
     expect(body).toContain("masked ? maskedText(session.text) : session.text");
+  });
+
+  it("the microphone sits immediately beside \"Done\", centred on it: the dock's input row, the page's header, the dialog's footer", () => {
+    const group = between(editorSource, "function MicAndDone(", "\n}\n");
+    expect(group).toContain('<View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>');
+    expect(group).toMatch(/\{mic\}\s*\{done\}/);
+    const body = between(editorSource, "function EditorBody(", "function DockRow(");
+    // The dock: input, then the microphone and "Done" as one group; the mic is nowhere else in the body.
+    expect(body).toContain("done={<MicAndDone mic={mic} done={<DoneButton editable onPress={done}");
+    expect(body.match(/\{mic\}|mic=\{mic\}/g)).toEqual(["mic={mic}", "{mic}"]);
+    // The dialog's footer: the microphone right before "Done".
+    expect(body).toMatch(/\{view\.editable \? mic : null\}\s*\{layout\.compact \?/);
+    // The phone page: in the header bar, beside its "Done".
+    const page = between(editorSource, "function EditorPage(", "function PhoneFrame(");
+    expect(page).toContain('<MicAndDone mic={headerAction} done={<DoneButton editable={editable} onPress={close} alignSelf="center" />} />');
+    const field = between(editorSource, "export function FieldEditor(", "\n}\n");
+    expect(field).toContain('headerAction={container === "page" ? pageMic : null}');
+    expect(field).toContain('pageAction={container === "dock" && expanded ? pageMic : null}');
   });
 
   it("picks the container once per opened editor, from the variant, the row and the expand button", () => {

@@ -446,8 +446,8 @@ function EditorBody({
 
       {view.editable ? (
         // The input scrolls its own text, on the page and in the dialog alike. In the dock it is
-        // one line with "Done" beside it (`DockRow`; elsewhere that adds no view).
-        <DockRow dock={dock} bottom={multiline} done={<DoneButton editable onPress={done} alignSelf="center" />}>
+        // one line with the microphone and "Done" beside it (`DockRow`; elsewhere that adds no view).
+        <DockRow dock={dock} bottom={multiline} done={<MicAndDone mic={mic} done={<DoneButton editable onPress={done} alignSelf="center" />} />}>
         <TextInput
           key={mounted.key}
           ref={inputRef}
@@ -481,8 +481,6 @@ function EditorBody({
             },
           ]}
         />
-        {/* The dock's microphone sits between the input and "Done". */}
-        {dock ? mic : null}
         </DockRow>
       ) : (
         // Read-only: plain selectable text in a scroller, so a long answer can be read and copied.
@@ -498,9 +496,9 @@ function EditorBody({
       )}
 
       {fieldKey !== null && view.editable ? (
-        // The dock has its button beside the input; the page and the dialog have it here, with the line.
+        // The microphone sits beside "Done" everywhere (the dock's input row, the page's header,
+        // the dialog's footer); here is the line under the input, with a held recording's choices.
         <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-          {dock ? null : mic}
           <View style={{ flex: 1, minWidth: 0 }}>
             <DictationLine
               fieldKey={fieldKey}
@@ -520,10 +518,43 @@ function EditorBody({
         // The editable dock has "Done" next to its input; a read-only one closes here.
         view.editable ? null : <DoneButton editable={false} onPress={done} alignSelf="flex-end" />
       ) : page ? null : (
-        <DoneButton editable={view.editable} onPress={done} alignSelf={layout.compact ? "stretch" : "flex-end"} />
+        // The dialog's footer: the microphone right beside "Done" (on a narrow window "Done" fills the rest).
+        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: 4 }}>
+          {view.editable ? mic : null}
+          {layout.compact ? (
+            <View style={{ flex: 1 }}>
+              <DoneButton editable={view.editable} onPress={done} alignSelf="stretch" />
+            </View>
+          ) : (
+            <DoneButton editable={view.editable} onPress={done} alignSelf="flex-end" />
+          )}
+        </View>
       )}
     </View>
   );
+}
+
+/** The microphone (when the field has one) immediately left of "Done", centred on it. */
+function MicAndDone({ mic, done }: { mic: ReactNode; done: ReactNode }) {
+  if (!mic) return <>{done}</>;
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+      {mic}
+      {done}
+    </View>
+  );
+}
+
+/**
+ * The microphone of the large editor's field, for the phone page's header (beside its "Done"):
+ * drawn where the field can be dictated into, as in `EditorBody`.
+ */
+function EditorMic({ session, editable, name }: { session: EditorSession; editable: boolean; name: string }) {
+  const { surfaceKey, voiceTyping } = useRenderContext();
+  if (session.path === null) return null;
+  const variant = sessionVariant(session);
+  if (!dictatable({ variant: session.other ? "other" : variant, available: voiceTyping?.available ?? false, capable: true, editable })) return null;
+  return <MicButton fieldKey={fieldKeyOf(surfaceKey, session.path)} name={name} role="editor" />;
 }
 
 /** The docked input's row: the input and "Done" side by side. Elsewhere the input alone, as before. */
@@ -646,6 +677,7 @@ function EditorPage({
   onClose,
   inputRef,
   inDock,
+  headerAction,
   children,
 }: {
   context: RenderContextValue;
@@ -656,6 +688,8 @@ function EditorPage({
   inputRef: RefObject<NativeTextInput | null>;
   /** Drawn inside the docked input's `Modal`: no window of its own; Android's back is handed in here. */
   inDock?: { back: { current: (() => void) | null } };
+  /** The field's microphone, in the header right beside "Done" (`EditorMic`). */
+  headerAction?: ReactNode;
   children: ReactNode;
 }) {
   const { theme, t } = context;
@@ -694,7 +728,7 @@ function EditorPage({
           </Text>
           <SafeIcon name={expanded ? "ChevronUp" : "ChevronDown"} size={16} color={theme.colors.foregroundMuted} />
         </Pressable>
-        <DoneButton editable={editable} onPress={close} alignSelf="center" />
+        <MicAndDone mic={headerAction} done={<DoneButton editable={editable} onPress={close} alignSelf="center" />} />
       </View>
       {header.context !== null ? (
         // Touch only: a screen reader has the full text on the title's button.
@@ -800,6 +834,7 @@ function EditorDock({
   onClose,
   inputRef,
   page,
+  pageAction,
   children,
 }: {
   context: RenderContextValue;
@@ -815,6 +850,8 @@ function EditorDock({
   inputRef: RefObject<NativeTextInput | null>;
   /** The full-screen page, drawn once expanded. */
   page: ReactNode;
+  /** The page's header microphone, once expanded. */
+  pageAction?: ReactNode;
   children: ReactNode;
 }) {
   const { theme, t } = context;
@@ -878,7 +915,7 @@ function EditorDock({
     >
       <RenderContext.Provider value={context}>
         {expanded ? (
-          <EditorPage context={context} open={open} header={header} editable={editable} onClose={onClose} inputRef={inputRef} inDock={{ back }}>
+          <EditorPage context={context} open={open} header={header} editable={editable} onClose={onClose} inputRef={inputRef} inDock={{ back }} headerAction={pageAction}>
             {page}
           </EditorPage>
         ) : (
@@ -979,11 +1016,21 @@ export function FieldEditor({ context, editor }: { context: RenderContextValue; 
   const container = lastOpened.current?.container ?? "page";
 
   if (CONTAINER === "page") {
+    // The page has its microphone in the header, beside "Done".
+    const pageMic = session && view ? <EditorMic session={session} editable={view.editable} name={name} /> : null;
     const body = (dock: boolean) =>
       session && view ? <EditorBody session={session} view={view} field={field} context={header.context} onDone={editor.close} page dock={dock} inputRef={inputRef} /> : null;
     return (
       <>
-        <EditorPage context={context} open={session !== null && container === "page"} header={shown.current.header} editable={shown.current.editable} onClose={editor.close} inputRef={inputRef}>
+        <EditorPage
+          context={context}
+          open={session !== null && container === "page"}
+          header={shown.current.header}
+          editable={shown.current.editable}
+          onClose={editor.close}
+          inputRef={inputRef}
+          headerAction={container === "page" ? pageMic : null}
+        >
           {container === "page" ? body(false) : null}
         </EditorPage>
         <EditorDock
@@ -997,6 +1044,7 @@ export function FieldEditor({ context, editor }: { context: RenderContextValue; 
           onClose={editor.close}
           inputRef={inputRef}
           page={container === "dock" && expanded ? body(false) : null}
+          pageAction={container === "dock" && expanded ? pageMic : null}
         >
           {container === "dock" && !expanded ? body(true) : null}
         </EditorDock>
