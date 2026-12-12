@@ -10,7 +10,11 @@
  * `requestCameraPermissionsAsync`, `ExpoDocumentPicker.getDocumentAsync`, `ExpoAudio`'s
  * `AudioRecorder` and `requestRecordingPermissionsAsync`, and
  * `new FileSystem.FileSystemFile(uri).base64()`. `ExpoImageManipulator` was present but not
- * called; `ExpoAudio.AudioPlayer` was not tried. iOS: written to the same Expo APIs, not
+ * called; `ExpoAudio.AudioPlayer` was not tried. `ExponentImagePicker.getPendingResultAsync`
+ * was listed on the device but not called; it and the file system calls of a lost pick
+ * (`FileSystemFile.write` / `text` / `delete`, `FileSystemDirectory.listAsRecords`, the
+ * `documentDirectory` and `cacheDirectory` constants) are written to expo-file-system 57.0.7 and
+ * expo-image-picker 57.0.20 as Paseo 0.21.1 pins them, not verified on a device. iOS: written to the same Expo APIs, not
  * verified. Any Paseo update may change or remove this, so every module and every function
  * is looked up at run time; a control whose module is missing is not drawn (the field says
  * where else to attach), and every call is wrapped.
@@ -19,9 +23,10 @@
  * dictation). The file recorder here does not touch it; voice typing does, through
  * `createNativePcmRecorder` at the end of this file, with the care described there.
  */
-import { Platform, TurboModuleRegistry } from "react-native";
+import { Image, Platform, TurboModuleRegistry } from "react-native";
 import { IMAGE_MAX_SIDE, base64ToBytes, mimeOfName, scaledSize } from "../../shared/attachments";
 import { PCM_BYTES_PER_SECOND, pcmToWav } from "../../shared/pcm";
+import { assetOfPendingResult, decodeIntent, encodeIntent, leftoverCapture, type CacheEntry, type PickIntent, type RecoveredAsset } from "./pending-pick";
 import { MediaError, type AudioPlayback, type MediaCapabilities, type PcmRecorder, type PickedFile, type RecordedAudio, type VoiceRecorder } from "./types";
 
 /** A native module or one of its objects: untyped by nature. */
@@ -149,8 +154,40 @@ function jpegName(name: string): string {
   return `${name.replace(/\.[A-Za-z0-9]{1,8}$/, "")}.jpg`;
 }
 
-/** One image from the library or the camera, downscaled when large. Null when the user cancelled. */
-export async function pickNativeImage(source: "gallery" | "camera"): Promise<PickedFile | null> {
+/** The size of a local image (React Native's own `Image.getSize`), or 0 x 0 when it cannot tell. */
+function imageSize(uri: string): Promise<{ width: number; height: number }> {
+  return new Promise((resolve) => {
+    try {
+      Image.getSize(
+        uri,
+        (width, height) => resolve({ width, height }),
+        () => resolve({ width: 0, height: 0 }),
+      );
+    } catch {
+      resolve({ width: 0, height: 0 });
+    }
+  });
+}
+
+/** A picked or recovered image as a file to upload, downscaled when large. */
+async function imageFile(asset: RecoveredAsset, fallbackName: string): Promise<PickedFile> {
+  const name = asset.fileName ?? (lastSegment(asset.uri) || fallbackName);
+  const size = asset.width > 0 && asset.height > 0 ? { width: asset.width, height: asset.height } : await imageSize(asset.uri);
+  const smaller = await downscaled(asset.uri, size.width, size.height);
+  if (smaller) return loadedFile(smaller.uri, jpegName(name), "image/jpeg", { width: smaller.width, height: smaller.height });
+  return loadedFile(asset.uri, name, mimeOfName(name, asset.mimeType), size);
+}
+
+/** Where a pick is for, written before the picker opens (`./pending-pick.ts`). */
+export type PickPlace = Omit<PickIntent, "version" | "id" | "source" | "at" | "uri">;
+
+/**
+ * One image from the library or the camera, downscaled when large. Null when the user cancelled.
+ * Before the picker opens, `place` is written to the device (`writeIntent`) so the image finds its
+ * field if the app is ended meanwhile; the pick that ends here deletes it. `claim` is asked when
+ * the answer comes: false when a recovery took this pick already (`recoverNativePick`).
+ */
+export async function pickNativeImage(source: "gallery" | "camera", place?: PickPlace, claim?: (id: string) => boolean): Promise<PickedFile | null> {
   const picker = imagePicker();
   if (!picker) throw new MediaError("unavailable", "The image picker is not available.");
   if (source === "camera") {
@@ -159,15 +196,191 @@ export async function pickNativeImage(source: "gallery" | "camera"): Promise<Pic
   }
   // The shape expo-image-picker's JS wrapper passes (SDK 57), as the probe called it.
   const options = { mediaTypes: ["images"], allowsEditing: false, allowsMultipleSelection: false, quality: 0.8, base64: false, exif: false };
-  const result = source === "camera" ? await picker.launchCameraAsync(options) : await picker.launchImageLibraryAsync(options);
-  const asset = result?.canceled ? null : result?.assets?.[0];
-  if (!asset || typeof asset.uri !== "string") return null;
-  const name = typeof asset.fileName === "string" && asset.fileName ? asset.fileName : lastSegment(asset.uri);
-  const width = typeof asset.width === "number" ? asset.width : 0;
-  const height = typeof asset.height === "number" ? asset.height : 0;
-  const smaller = await downscaled(asset.uri, width, height);
-  if (smaller) return loadedFile(smaller.uri, jpegName(name), "image/jpeg", { width: smaller.width, height: smaller.height });
-  return loadedFile(asset.uri, name, mimeOfName(name, asset.mimeType), { width, height });
+  const intent: PickIntent | null = place ? { version: 1, id: randomId(), ...place, source, at: Date.now() } : null;
+  if (intent) await writeIntent(intent);
+  let result: unknown;
+  try {
+    result = source === "camera" ? await picker.launchCameraAsync(options) : await picker.launchImageLibraryAsync(options);
+  } catch (error) {
+    if (intent) await clearIntent(intent.id);
+    throw error;
+  }
+  // A recovery took it while this waited (the answer came late): it is that field's already.
+  if (intent && claim && !claim(intent.id)) return null;
+  if (intent) await clearIntent(intent.id);
+  const asset = assetOfPendingResult(result);
+  return asset ? imageFile(asset, source === "camera" ? `photo-${stamp()}.jpg` : `image-${stamp()}.jpg`) : null;
+}
+
+// ---------------------------------------------------------------------------------------
+// A pick the app was ended during (`./pending-pick.ts`)
+
+const INTENT_FILE = "a2ui-for-paseo-pending-pick.json";
+/** expo-image-picker's own folder in the app's cache (`ImagePickerConstants.CACHE_DIR_NAME`). */
+const PICKER_CACHE = "ImagePicker/";
+
+function randomId(): string {
+  let out = "";
+  for (let i = 0; i < 16; i += 1) out += Math.floor(Math.random() * 16).toString(16);
+  return out;
+}
+
+/** A folder of the app (`documentDirectory`, `cacheDirectory`: `file:///.../`), from expo-file-system. */
+function appFolder(name: "documentDirectory" | "cacheDirectory"): string | null {
+  for (const module of [fileSystem(), legacyFileSystem()]) {
+    const folder = attempt(() => module?.[name]);
+    if (typeof folder === "string" && folder !== "") return folder.endsWith("/") ? folder : `${folder}/`;
+  }
+  return null;
+}
+
+async function readText(uri: string): Promise<string | null> {
+  const fs = fileSystem();
+  if (hasFunction(fs, "FileSystemFile")) {
+    try {
+      const file = new fs.FileSystemFile(uri);
+      if (file.exists !== true) return null;
+      const text: unknown = await file.text();
+      return typeof text === "string" ? text : null;
+    } catch {
+      // Try the legacy module below.
+    }
+  }
+  const legacy = legacyFileSystem();
+  if (hasFunction(legacy, "readAsStringAsync")) {
+    try {
+      const text: unknown = await legacy.readAsStringAsync(uri);
+      return typeof text === "string" ? text : null;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+async function writeText(uri: string, text: string): Promise<void> {
+  const fs = fileSystem();
+  if (hasFunction(fs, "FileSystemFile")) {
+    try {
+      new fs.FileSystemFile(uri).write(text);
+      return;
+    } catch {
+      // Try the legacy module below.
+    }
+  }
+  const legacy = legacyFileSystem();
+  if (hasFunction(legacy, "writeAsStringAsync")) await legacy.writeAsStringAsync(uri, text).catch(() => undefined);
+}
+
+async function deleteFile(uri: string): Promise<void> {
+  const fs = fileSystem();
+  if (hasFunction(fs, "FileSystemFile")) {
+    try {
+      const file = new fs.FileSystemFile(uri);
+      if (file.exists === true) file.delete();
+      return;
+    } catch {
+      // Try the legacy module below.
+    }
+  }
+  const legacy = legacyFileSystem();
+  if (hasFunction(legacy, "deleteAsync")) await legacy.deleteAsync(uri, { idempotent: true }).catch(() => undefined);
+}
+
+/** The files of a folder with their last change and size (unknown: null). */
+async function listFolder(uri: string): Promise<CacheEntry[]> {
+  const fs = fileSystem();
+  if (hasFunction(fs, "FileSystemDirectory") && hasFunction(fs, "FileSystemFile")) {
+    try {
+      const folder = new fs.FileSystemDirectory(uri);
+      if (folder.exists !== true) return [];
+      const records: unknown = folder.listAsRecords();
+      if (Array.isArray(records)) {
+        return records
+          .filter((record): record is { uri: string; isDirectory?: boolean } => typeof record?.uri === "string" && record.isDirectory !== true)
+          .map((record) => {
+            const file = attempt(() => new fs.FileSystemFile(record.uri));
+            const modified = attempt(() => file?.modificationTime);
+            const size = attempt(() => file?.size);
+            return { uri: record.uri, modified: typeof modified === "number" ? modified : null, size: typeof size === "number" ? size : null };
+          });
+      }
+    } catch {
+      // Try the legacy module below.
+    }
+  }
+  const legacy = legacyFileSystem();
+  if (!hasFunction(legacy, "readDirectoryAsync") || !hasFunction(legacy, "getInfoAsync")) return [];
+  try {
+    const names: unknown = await legacy.readDirectoryAsync(uri);
+    if (!Array.isArray(names)) return [];
+    const entries: CacheEntry[] = [];
+    for (const name of names) {
+      if (typeof name !== "string") continue;
+      const info = await legacy.getInfoAsync(`${uri}${name}`).catch(() => null);
+      // The legacy module gives seconds.
+      const modified = typeof info?.modificationTime === "number" ? info.modificationTime * 1000 : null;
+      entries.push({ uri: `${uri}${name}`, modified, size: typeof info?.size === "number" ? info.size : null });
+    }
+    return entries;
+  } catch {
+    return [];
+  }
+}
+
+function intentUri(): string | null {
+  const folder = appFolder("documentDirectory");
+  return folder ? `${folder}${INTENT_FILE}` : null;
+}
+
+async function writeIntent(intent: PickIntent): Promise<void> {
+  const uri = intentUri();
+  if (uri) await writeText(uri, encodeIntent(intent));
+}
+
+/** The intent written on this device, if any (and not too old). */
+export async function readPickIntent(): Promise<PickIntent | null> {
+  const uri = intentUri();
+  return uri ? decodeIntent(await readText(uri), Date.now()) : null;
+}
+
+/** Deletes the written intent; with `id`, only when it is still that pick's. */
+export async function clearIntent(id?: string): Promise<void> {
+  const uri = intentUri();
+  if (!uri) return;
+  if (id !== undefined) {
+    const current = decodeIntent(await readText(uri), Date.now());
+    if (current && current.id !== id) return;
+  }
+  await deleteFile(uri);
+}
+
+/**
+ * The image of a pick the app was ended during, for the written `intent`: the file found on an
+ * earlier try (`intent.uri`), else the result Android kept (`getPendingResultAsync`), else for the
+ * camera the photo it wrote into the picker's cache folder. The intent is written again with the
+ * file's URI, so a second restart before the field takes it still finds it. Null when there is
+ * none (the user cancelled, or Android kept nothing and the camera wrote nothing).
+ */
+export async function recoverNativePick(intent: PickIntent): Promise<PickedFile | null> {
+  const fallbackName = intent.source === "camera" ? `photo-${stamp()}.jpg` : `image-${stamp()}.jpg`;
+  let asset: RecoveredAsset | null = intent.uri ? { uri: intent.uri, width: 0, height: 0 } : null;
+  const picker = imagePicker();
+  if (!asset && hasFunction(picker, "getPendingResultAsync")) {
+    try {
+      asset = assetOfPendingResult(await picker.getPendingResultAsync());
+    } catch {
+      asset = null;
+    }
+  }
+  if (!asset && intent.source === "camera") {
+    const cache = appFolder("cacheDirectory");
+    const found = cache ? leftoverCapture(await listFolder(`${cache}${PICKER_CACHE}`), intent.at) : null;
+    if (found) asset = { uri: found, width: 0, height: 0, fileName: fallbackName, mimeType: "image/jpeg" };
+  }
+  if (!asset) return null;
+  if (intent.uri !== asset.uri) await writeIntent({ ...intent, uri: asset.uri });
+  return imageFile(asset, fallbackName);
 }
 
 /** One file from the system's document picker, copied to the app's cache. Null when cancelled. */

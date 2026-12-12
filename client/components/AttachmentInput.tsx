@@ -12,10 +12,12 @@
  * from the daemon (`../state/previews.ts`): it shows after the field is drawn again, after the
  * app restarted, and on other devices (the bytes live on the daemon, never in the form). */
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { Text, View } from "react-native";
+import { AppState, Text, View } from "react-native";
 import { attachRefusal, attachmentLimits, formatBytes, kindOfMime, readAttachmentList } from "../../shared/attachments";
 import { evaluateSafe, evaluateString } from "../../shared/eval/evaluate";
-import { mediaCapabilities, pickFiles, type PickSource } from "../media/sources";
+import { mediaCapabilities, pickFiles, pickRecovered, recoverPick, type PickSource } from "../media/sources";
+import type { PickedFile } from "../media/types";
+import { ORPHANED_PICK_MS } from "../media/pending-pick";
 import { say, type Message } from "../message";
 import { useRenderContext, useSelectableText } from "../renderer/context";
 import { FONT_BODY, FONT_CAPTION, FONT_SMALL, leafMargin } from "../renderer/styles";
@@ -64,6 +66,20 @@ export function AttachmentInputComponent({ def, scope, a11y }: ComponentProps) {
     setValue(path, next);
   });
 
+  /** Checks picked files against the field's limits and uploads those that fit (the upload lives outside React). */
+  const upload = (files: readonly PickedFile[], destination: UploadTarget, space: number) => {
+    if (files.length > 0 && space <= 0) setNotice(refusalMessage({ why: "count", maxCount: limits.maxCount }, ""));
+    for (const file of files.slice(0, Math.max(space, 0))) {
+      const kind = kindOfMime(file.mimeType);
+      const refused = attachRefusal({ mimeType: file.mimeType, size: file.size, kind }, limits, 0);
+      if (refused) {
+        setNotice(refusalMessage(refused, file.name));
+        continue;
+      }
+      void uploads.start(destination, file, kind);
+    }
+  };
+
   const add = async (source: PickSource) => {
     if (!target) return;
     setNotice(null);
@@ -73,21 +89,31 @@ export function AttachmentInputComponent({ def, scope, a11y }: ComponentProps) {
     }
     let files;
     try {
-      files = await pickFiles(source, limits.accept === "image", room);
+      // The field is written down first: a photo the camera took finds it after the app was ended meanwhile.
+      files = await pickFiles(source, limits.accept === "image", room, { fieldKey, agentId, surfaceId, componentId: def.id });
     } catch (error) {
       setNotice(mediaErrorMessage(error));
       return;
     }
-    for (const file of files.slice(0, room)) {
-      const kind = kindOfMime(file.mimeType);
-      const refused = attachRefusal({ mimeType: file.mimeType, size: file.size, kind }, limits, 0);
-      if (refused) {
-        setNotice(refusalMessage(refused, file.name));
-        continue;
-      }
-      void uploads.start(target, file, kind);
-    }
+    upload(files, target, room);
   };
+
+  // A photo picked for this field while the app was ended (Android, the camera in front): looked
+  // for when the field is drawn and when the app comes back, and offered to the field it was for.
+  useEffect(() => {
+    const look = () => void recoverPick((intent, file) => uploads.offer(intent.fieldKey, file, () => pickRecovered(intent)));
+    look();
+    const subscription = AppState.addEventListener("change", (state) => {
+      // After the pick's own answer had its time (`ORPHANED_PICK_MS`).
+      if (state === "active") setTimeout(look, ORPHANED_PICK_MS + 500);
+    });
+    return () => subscription.remove();
+  }, []);
+  const offered = uploads.hasOffered(fieldKey);
+  useEffect(() => {
+    if (!offered || !target || locked) return;
+    upload(uploads.takeOffered(fieldKey), target, room);
+  });
 
   // Thumbnails: this device's own preview, else the image the daemon hands back (asked once).
   useSyncExternalStore(subscribePreviews, previewsVersion);

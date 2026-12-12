@@ -77,6 +77,8 @@ export class UploadRegistry {
   private readonly entries = new Map<string, Entry[]>();
   private readonly finished = new Map<string, AttachmentRef[]>();
   private readonly previews = new Map<string, string>();
+  /** Files recovered for a field after the app started again (a photo the camera took), waiting for it to be drawn. */
+  private readonly offered = new Map<string, { file: PickedFile; taken?: () => void }[]>();
   private readonly listeners = new Set<() => void>();
   private readonly snapshots = new Map<string, readonly PendingUpload[]>();
   private version = 0;
@@ -122,6 +124,28 @@ export class UploadRegistry {
     const refs = this.finished.get(fieldKey) ?? [];
     this.finished.delete(fieldKey);
     return refs;
+  }
+
+  /**
+   * A file picked for the field `fieldKey` that the field did not get (the app was ended while the
+   * camera was in front, `../media/pending-pick.ts`): it waits here until the field is drawn and
+   * uploads it (`takeOffered`), with the same checks as a file picked there.
+   */
+  offer(fieldKey: string, file: PickedFile, taken?: () => void): void {
+    this.offered.set(fieldKey, [...(this.offered.get(fieldKey) ?? []), { file, ...(taken ? { taken } : {}) }]);
+    this.changed(fieldKey);
+  }
+
+  hasOffered(fieldKey: string): boolean {
+    return (this.offered.get(fieldKey)?.length ?? 0) > 0;
+  }
+
+  /** Hands the field the files recovered for it, once (each one's `taken` is told). */
+  takeOffered(fieldKey: string): PickedFile[] {
+    const offered = this.offered.get(fieldKey) ?? [];
+    this.offered.delete(fieldKey);
+    for (const { taken } of offered) taken?.();
+    return offered.map(({ file }) => file);
   }
 
   previewOf(id: string): string | undefined {

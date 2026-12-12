@@ -4,9 +4,10 @@
  * (`./native.ts`, undocumented, found at run time); the desktop app and browsers use web APIs
  * (`../web.ts`).
  */
-import { Platform } from "react-native";
+import { AppState, Platform } from "react-native";
 import { createWebPcmRecorder, createWebPlayer, createWebRecorder, downscaleWebImage, pickWebFiles, releaseWebPreview, webCapabilities, webPcmCapable } from "../web";
-import { createNativePcmRecorder, createNativePlayer, createNativeRecorder, nativeCapabilities, nativePcmCapable, pickNativeDocument, pickNativeImage } from "./native";
+import { clearIntent, createNativePcmRecorder, createNativePlayer, createNativeRecorder, nativeCapabilities, nativePcmCapable, pickNativeDocument, pickNativeImage, readPickIntent, recoverNativePick, type PickPlace } from "./native";
+import { shouldRecover, type PickIntent } from "./pending-pick";
 import type { AudioPlayback, MediaCapabilities, PcmRecorder, PickedFile, VoiceRecorder } from "./types";
 
 export type PickSource = "gallery" | "camera" | "files";
@@ -20,14 +21,86 @@ export function mediaCapabilities(): MediaCapabilities {
  * images. Images are downscaled on the device before they are handed over. An empty list:
  * the user cancelled.
  */
-export async function pickFiles(source: PickSource, imagesOnly: boolean, room: number): Promise<PickedFile[]> {
+export async function pickFiles(source: PickSource, imagesOnly: boolean, room: number, place?: PickPlace): Promise<PickedFile[]> {
   if (Platform.OS === "web") {
     const accept = source === "files" && !imagesOnly ? "" : "image/*";
     const picked = (await pickWebFiles(accept, { capture: source === "camera", multiple: source !== "camera" && room > 1 })) ?? [];
     return Promise.all(picked.slice(0, Math.max(room, 0)).map(downscaleWebImage));
   }
-  const one = source === "files" ? await pickNativeDocument(imagesOnly) : await pickNativeImage(source);
-  return one ? [one] : [];
+  if (source === "files") {
+    const one = await pickNativeDocument(imagesOnly);
+    return one ? [one] : [];
+  }
+  watchAppState();
+  waiting += 1;
+  try {
+    const one = await pickNativeImage(source, place, claim);
+    return one ? [one] : [];
+  } finally {
+    waiting -= 1;
+  }
+}
+
+// ---------------------------------------------------------------------------------------
+// A pick the app was ended during (`./pending-pick.ts`)
+
+/** Picks of this app session still waiting for their answer. */
+let waiting = 0;
+/** Picks taken (by their answer or by a recovery): the other one leaves it. */
+const claimed = new Set<string>();
+const claim = (id: string): boolean => {
+  if (claimed.has(id)) return false;
+  claimed.add(id);
+  return true;
+};
+let activeSince = Date.now();
+let watching = false;
+function watchAppState(): void {
+  if (watching) return;
+  watching = true;
+  AppState.addEventListener("change", (state) => {
+    if (state === "active") activeSince = Date.now();
+  });
+}
+let recovering: Promise<void> | null = null;
+
+/**
+ * Looks for an image picked for a field that the field did not get, because the app was ended
+ * (or its activity made again) while the camera or the photo library was in front, and hands it
+ * to `deliver` with the intent that names the field. Called when an attachment field is drawn and
+ * when the app comes back; runs one at a time, and never while this session's own pick still
+ * waits for its answer, unless that answer was lost (`shouldRecover`). When the field took the
+ * file, `pickRecovered` deletes the written intent.
+ */
+export function recoverPick(deliver: (intent: PickIntent, file: PickedFile) => void): Promise<void> {
+  if (Platform.OS === "web") return Promise.resolve();
+  watchAppState();
+  recovering ??= (async () => {
+    const intent = await readPickIntent();
+    if (!intent || !shouldRecover({ intent, waiting: waiting > 0, activeForMs: Date.now() - activeSince })) return;
+    // Taken already in this session: by its own answer, or by a recovery whose file waits for its field.
+    if (claimed.has(intent.id)) return;
+    const file = await recoverNativePick(intent);
+    if (!file) {
+      // Nothing to recover (cancelled, or nothing was kept); a pick still waiting deletes it itself.
+      if (waiting === 0) await clearIntent(intent.id);
+      return;
+    }
+    // Taken only once the file is in hand: a late answer of this session's own pick that came
+    // meanwhile keeps it (the picker deletes the camera's file once it answered).
+    if (!claim(intent.id)) return;
+    deliver(intent, file);
+  })()
+    .catch((error: unknown) => console.warn("[a2ui-for-paseo] could not recover a picked image:", error))
+    .finally(() => {
+      recovering = null;
+    });
+  return recovering;
+}
+
+/** The field took the recovered file: the written intent goes. */
+export function pickRecovered(intent: PickIntent): void {
+  void clearIntent(intent.id);
 }
 
 export function createRecorder(): VoiceRecorder | null {
