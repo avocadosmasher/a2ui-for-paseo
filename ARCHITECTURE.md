@@ -1147,6 +1147,22 @@ picker made for it, `<cache>/ImagePicker/<uuid>.jpeg` (`launchCameraAsync` delet
   been back for 10 s without one (`ORPHANED_PICK_MS`: Android made the activity again and dropped
   it); whichever gets the file first takes the pick (`claim`), so it is never added twice.
 
+**DIAG: the camera's diagnostics trail** (temporary; `client/diag/`, `server/diag/`,
+`shared/protocol/diag.ts`, call sites marked `DIAG`; `test/camera-diag.test.ts`). The owner saw no
+splash screen when coming back from the camera, so "the process was ended" is probably not what
+happened, yet the photo and the thumbnails were lost before the recovery above. To find out, a
+phone writes down: a random id made once per evaluation of the plugin's client bundle
+(`DIAG_CONTEXT`) and a runtime id kept on `globalThis` with a count of evaluations
+(`bundle_eval rt evals perf`), the app's states, every `AttachmentInput` and form row drawn and let
+go of with an instance id, the picker's launch, answer (`asset`, `cancelled`, `none`) or failure, a
+pick still unanswered 3 s and 15 s after the app came back, and what a recovery found (the result
+Android kept, the camera's file in the cache, nothing). The events go through `diag.camera` (at
+most 50 a request, a fixed set of kinds, values only numbers, booleans and short words of
+`A-Z a-z 0-9 _ -`: no image data, no names, no paths); the plugin's server writes them as lines to
+`$PASEO_HOME/plugin-data/a2ui-for-paseo/diag/camera.log` (`~/.paseo` without `PASEO_HOME`), at most
+120 a minute (the rest counted, `diag_dropped`), at most 256 KB a file (one older file,
+`camera.log.1`), with a `server_start` line when the plugin's server starts. Phones only.
+
 Only the photo library and the camera (expo-image-picker); the document picker has no such API.
 The file system calls (`FileSystemFile.write`/`text`/`delete`, `FileSystemDirectory.listAsRecords`,
 the `documentDirectory` and `cacheDirectory` constants, expo-file-system 57.0.7) and

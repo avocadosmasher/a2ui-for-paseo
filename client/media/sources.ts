@@ -8,6 +8,7 @@ import { AppState, Platform } from "react-native";
 import { createWebPcmRecorder, createWebPlayer, createWebRecorder, downscaleWebImage, pickWebFiles, releaseWebPreview, webCapabilities, webPcmCapable } from "../web";
 import { clearIntent, createNativePcmRecorder, createNativePlayer, createNativeRecorder, nativeCapabilities, nativePcmCapable, pickNativeDocument, pickNativeImage, readPickIntent, recoverNativePick, type PickPlace } from "./native";
 import { shouldRecover, type PickIntent } from "./pending-pick";
+import { diag } from "../diag/camera-diag"; // DIAG
 import type { AudioPlayback, MediaCapabilities, PcmRecorder, PickedFile, VoiceRecorder } from "./types";
 
 export type PickSource = "gallery" | "camera" | "files";
@@ -77,7 +78,10 @@ export function recoverPick(deliver: (intent: PickIntent, file: PickedFile) => v
   watchAppState();
   recovering ??= (async () => {
     const intent = await readPickIntent();
-    if (!intent || !shouldRecover({ intent, waiting: waiting > 0, activeForMs: Date.now() - activeSince })) return;
+    const go = intent !== null && shouldRecover({ intent, waiting: waiting > 0, activeForMs: Date.now() - activeSince });
+    // DIAG (temporary): what the look found written, and whether it went on.
+    diag("recover_check", { intent: intent !== null, ...(intent ? { pick: intent.id, age: Date.now() - intent.at } : {}), waiting, active: Date.now() - activeSince, go, claimed: intent ? claimed.has(intent.id) : false });
+    if (!intent || !go) return;
     // Taken already in this session: by its own answer, or by a recovery whose file waits for its field.
     if (claimed.has(intent.id)) return;
     const file = await recoverNativePick(intent);

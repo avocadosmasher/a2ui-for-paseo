@@ -15,6 +15,7 @@ import {
 import { beginAttachment, chunkAttachment, finishAttachment, previewAttachment, removeAttachment } from "./server/attachments/rpc";
 import { AttachmentStore, SWEEP_INTERVAL_MS, dataRoot } from "./server/attachments/store";
 import { registerDictation } from "./server/dictation/rpc";
+import { registerCameraDiag } from "./server/diag/camera-log";
 import { registerHooks } from "./server/hooks";
 import { registerPromptSettings } from "./server/settings";
 import { saveDraft } from "./server/surfaces/drafts";
@@ -55,6 +56,8 @@ export default function contribute(server: PluginServerContext) {
   server.handle(attachmentPreviewRpc, (input) => previewAttachment(files, input));
   // Voice typing (experimental, off by default): registers its setting, requests and subscription.
   const disposeDictation = registerDictation(server, store, files);
+  // DIAG (temporary): the camera's diagnostics trail, `diag/camera.log` under the plugin's data folder.
+  registerCameraDiag(server, dataRoot());
   return () => {
     disposeDictation();
     clearInterval(sweeper);

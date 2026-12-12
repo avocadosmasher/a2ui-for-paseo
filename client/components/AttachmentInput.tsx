@@ -28,6 +28,7 @@ import { ActionButton, Detail, ProgressBar, SquareButton, Thumbnail } from "./at
 import { attachmentRows, fieldButtons, mediaErrorMessage, refusalMessage, roomLeft, withAppended, withoutRef } from "./attachment-logic";
 import { boundPath, CheckMessages, useFailingChecks, useInputName, useShownLabel } from "./shared";
 import type { ComponentProps } from "./types";
+import { diag, useDiagInstance } from "../diag/camera-diag"; // DIAG
 
 const KIND_ICONS = { image: "Image", file: "File", audio: "FileAudio" } as const;
 
@@ -49,6 +50,8 @@ export function AttachmentInputComponent({ def, scope, a11y }: ComponentProps) {
   const [notice, setNotice] = useState<Message | null>(null);
   const latest = useRef(value);
   latest.current = value;
+  // DIAG (temporary): this field's instance (a new one means it was drawn again).
+  useDiagInstance("attach_mount", "attach_unmount");
 
   const target: UploadTarget | null = uploadTransport && path ? { transport: uploadTransport, agentId, surfaceId, componentId: def.id, fieldKey } : null;
   const disabled = locked || target === null;
@@ -101,7 +104,11 @@ export function AttachmentInputComponent({ def, scope, a11y }: ComponentProps) {
   // A photo picked for this field while the app was ended (Android, the camera in front): looked
   // for when the field is drawn and when the app comes back, and offered to the field it was for.
   useEffect(() => {
-    const look = () => void recoverPick((intent, file) => uploads.offer(intent.fieldKey, file, () => pickRecovered(intent)));
+    const look = () =>
+      void recoverPick((intent, file) => {
+        diag("recover_offered", { pick: intent.id }); // DIAG
+        uploads.offer(intent.fieldKey, file, () => pickRecovered(intent));
+      });
     look();
     const subscription = AppState.addEventListener("change", (state) => {
       // After the pick's own answer had its time (`ORPHANED_PICK_MS`).
