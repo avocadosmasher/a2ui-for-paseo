@@ -11,6 +11,14 @@
  * the rest is sent, then `dictation.finish`. What was heard arrives as snapshots, which the
  * field passes in (`onSnapshot`) from its subscription.
  *
+ * The session owns its recorder from the moment it is made until it ends, and every way it ends
+ * (refused, failed, interrupted, cancelled, stopped, the app in the background, the daemon side
+ * ending it) goes through one `release`, which lets go of the recorder exactly once (`stop`
+ * takes it to stop it; otherwise it is cancelled), with the session's listeners and timers. While
+ * `start` awaits (the permission, the daemon side, the recorder starting), the recorder is
+ * `start`'s to release: after every await it checks whether the session is still starting, and
+ * releases what it holds when it is not.
+ *
  * One dictation holds the microphone at a time (`holder`); the field it belongs to is read-only
  * while it runs, and the final text is written once (`bindWriter`): by the writer of the place
  * that started it (the large editor, at its caret) when it is drawn, else by the field's other
@@ -80,7 +88,13 @@ interface Session {
   transport: DictationTransport;
   maxSeconds: number;
   view: DictationView;
+  /** The recorder, until it is released (or `stop` took it to stop it). */
   recorder: PcmRecorder | null;
+  /** `start` is awaiting something: it releases the recorder itself when it resumes. */
+  opening: boolean;
+  /** The daemon side accepted the dictation; `told`: it was told to throw it away. */
+  daemonOpen: boolean;
+  told: boolean;
   chunker: PcmChunker;
   sender: ChunkSender | null;
   startedAt: number;
@@ -120,7 +134,8 @@ export class DictationController {
   private readonly writers = new Map<string, Map<DictationRole, DictationWriter>>();
   private readonly listeners = new Set<() => void>();
   private version = 0;
-  private holderKey: string | null = null;
+  /** The session that holds the microphone (a session, not a key: a late end of an old session of the same field must not free the new one's). */
+  private holding: Session | null = null;
   private readonly now: () => number;
 
   constructor(private readonly deps: DictationDeps) {
@@ -148,7 +163,7 @@ export class DictationController {
 
   /** The field whose dictation holds the microphone, or null. */
   holder(): string | null {
-    return this.holderKey;
+    return this.holding?.key ?? null;
   }
 
   elapsedMs(key: string): number {
@@ -168,6 +183,9 @@ export class DictationController {
       maxSeconds: input.maxSeconds,
       view: dictationStep(DICTATION_IDLE, { type: "start" }),
       recorder: null,
+      opening: false,
+      daemonOpen: false,
+      told: false,
       chunker: new PcmChunker(DICTATION_CHUNK_BYTES),
       sender: null,
       startedAt: 0,
@@ -176,35 +194,58 @@ export class DictationController {
       cleanups: [],
     };
     this.sessions.set(input.key, session);
-    if (this.holderKey !== null && this.holderKey !== input.key) return this.refuse(session, { reason: "busy" });
-    this.holderKey = input.key;
+    if (this.holding !== null && this.holding.key !== input.key) return this.refuse(session, { reason: "busy" });
+    this.holding = session;
     this.changed();
 
     const recorder = this.deps.createRecorder(input.role === "voice");
     if (!recorder) return this.refuse(session, { reason: "no_microphone" });
+    session.recorder = recorder;
+    // Going to the background while it starts stops it too (on a phone the OS takes the microphone).
+    session.cleanups.push(this.deps.onBackground(() => void this.stop(session.key)));
+    session.opening = true;
+    try {
+      await this.open(session, recorder);
+    } finally {
+      session.opening = false;
+      // Ended while it started (refused, cancelled, stopped, ended by the daemon side): let go
+      // of what was opened, once.
+      if (session.view.phase !== "listening") {
+        this.release(session);
+        this.tellCancel(session);
+      }
+    }
+    return session.view;
+  }
+
+  /** Whether `session` is still the one starting for its field (nothing ended it meanwhile). */
+  private starting(session: Session): boolean {
+    return this.sessions.get(session.key) === session && session.view.phase === "starting";
+  }
+
+  /** The steps of `start`; after every await it checks that the dictation is still starting. */
+  private async open(session: Session, recorder: PcmRecorder): Promise<void> {
     let granted = false;
     try {
       granted = await recorder.permission();
     } catch {
       granted = false;
     }
-    if (!granted) return this.refuse(session, { reason: "microphone" });
-    if (phaseOf(session) !== "starting") return this.abandon(session, recorder);
+    if (!this.starting(session)) return;
+    if (!granted) return this.step(session, { type: "refused", problem: { reason: "microphone" } });
 
     let started: DictationRpcResult;
     try {
-      started = await input.transport.start({ sessionId: session.id, target: input.target });
+      started = await session.transport.start({ sessionId: session.id, target: session.target });
     } catch (error) {
       started = { ok: false, reason: "daemon", detail: detailOf(error) };
     }
-    if (!started.ok) return this.refuse(session, problemOfResult(started, "failed"));
-    if (phaseOf(session) !== "starting") {
-      this.tellCancel(session);
-      return this.abandon(session, recorder);
-    }
+    if (started.ok) session.daemonOpen = true;
+    if (!this.starting(session)) return;
+    if (!started.ok) return this.step(session, { type: "refused", problem: problemOfResult(started, "failed") });
 
     const sender = new ChunkSender(
-      (seq, bytes) => input.transport.chunk(encodeChunk(session.id, seq, bytes)).then((result) => result.ok),
+      (seq, bytes) => session.transport.chunk(encodeChunk(session.id, seq, bytes)).then((result) => result.ok),
       { maxBatchBytes: MAX_BATCH_BYTES },
     );
     session.sender = sender;
@@ -212,23 +253,21 @@ export class DictationController {
       recorder.onData((chunk) => {
         for (const part of session.chunker.push(chunk)) sender.push(part);
       }),
-      recorder.onInterrupted(() => void this.stop(input.key)),
+      recorder.onInterrupted(() => void this.stop(session.key)),
     );
     try {
       await recorder.start();
     } catch (error) {
-      this.tellCancel(session);
-      return this.refuse(session, problemOfMediaError(error));
+      if (this.starting(session)) this.step(session, { type: "refused", problem: problemOfMediaError(error) });
+      return;
     }
-    session.recorder = recorder;
+    if (!this.starting(session)) return;
     session.startedAt = this.now();
-    session.cleanups.push(this.deps.onBackground(() => void this.stop(input.key)));
     const timer = setInterval(() => {
-      if (this.elapsedMs(input.key) >= session.maxSeconds * 1000) void this.stop(input.key);
+      if (this.elapsedMs(session.key) >= session.maxSeconds * 1000) void this.stop(session.key);
     }, 250);
     session.cleanups.push(() => clearInterval(timer));
     this.step(session, { type: "started" });
-    return session.view;
   }
 
   /** Stops the recording; the words follow. A dictation still starting is cancelled. */
@@ -236,11 +275,14 @@ export class DictationController {
     const session = this.sessions.get(key);
     if (!session) return;
     if (session.view.phase === "starting") {
+      // Not recording yet: it is cancelled (`start` lets go of what it opened).
       this.step(session, { type: "stop" });
+      this.release(session);
       return;
     }
     if (session.view.phase !== "listening") return;
     this.step(session, { type: "stop" });
+    // `stop` takes the recorder: it is released by stopping it, not by `release`.
     const recorder = session.recorder;
     session.recorder = null;
     try {
@@ -249,8 +291,7 @@ export class DictationController {
     } catch {
       // The audio sent so far still counts.
     }
-    this.cleanup(session);
-    this.releaseMicrophone(session);
+    this.release(session);
     const sender = session.sender!;
     const rest = session.chunker.flush();
     if (rest) sender.push(rest);
@@ -281,13 +322,9 @@ export class DictationController {
   async cancel(key: string): Promise<void> {
     const session = this.sessions.get(key);
     if (!session || !isActive(session.view)) return;
-    const recorder = session.recorder;
-    session.recorder = null;
-    this.cleanup(session);
-    this.releaseMicrophone(session);
     this.step(session, { type: "cancel" });
-    if (session.sender) this.tellCancel(session);
-    await recorder?.cancel().catch(() => undefined);
+    this.release(session);
+    this.tellCancel(session);
   }
 
   /** Forgets a dictation that has ended (its line under the field goes). */
@@ -306,14 +343,8 @@ export class DictationController {
     const after = fromSnapshot(before, snapshot);
     if (after === before) return;
     session.view = after;
-    if (!isActive(after)) {
-      // The daemon side ended it (its limit, an error) while this device still recorded.
-      const recorder = session.recorder;
-      session.recorder = null;
-      this.cleanup(session);
-      this.releaseMicrophone(session);
-      void recorder?.cancel().catch(() => undefined);
-    }
+    // The daemon side ended it (its limit, an error), maybe while this device still recorded.
+    if (!isActive(after)) this.release(session);
     if (after.phase === "done") this.deliver(session);
     this.changed();
   }
@@ -360,27 +391,33 @@ export class DictationController {
     }
   }
 
+  /** Refused before a recorder was made. */
   private refuse(session: Session, problem: DictationProblem): DictationView {
-    this.cleanup(session);
-    this.releaseMicrophone(session);
     this.step(session, { type: "refused", problem });
+    this.release(session);
     return session.view;
   }
 
-  private abandon(session: Session, recorder: PcmRecorder): DictationView {
-    void recorder.cancel().catch(() => undefined);
+  /**
+   * Lets go of what the session holds on this device: its listeners and timers, the microphone
+   * (`holder`), and the recorder, cancelled unless `stop` took it. Every end goes through here;
+   * calling it again does nothing. While `start` awaits, the recorder is left to `start`, which
+   * calls this again when it resumes.
+   */
+  private release(session: Session): void {
     this.cleanup(session);
-    this.releaseMicrophone(session);
-    this.changed();
-    return session.view;
+    if (this.holding === session) this.holding = null;
+    if (session.opening) return;
+    const recorder = session.recorder;
+    session.recorder = null;
+    if (recorder) void recorder.cancel().catch(() => undefined);
   }
 
+  /** Tells the daemon side to throw the dictation away, once, if it accepted it. */
   private tellCancel(session: Session): void {
+    if (!session.daemonOpen || session.told) return;
+    session.told = true;
     void session.transport.cancel({ sessionId: session.id }).catch(() => undefined);
-  }
-
-  private releaseMicrophone(session: Session): void {
-    if (this.holderKey === session.key) this.holderKey = null;
   }
 
   private cleanup(session: Session): void {

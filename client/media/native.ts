@@ -343,16 +343,22 @@ export function createNativePcmRecorder(options: { keepAudio: boolean }): PcmRec
   let startedAt = 0;
   let kept: Uint8Array[] = [];
   let bytes = 0;
+  /** This recorder took the app's audio session (`initialize`) and has not handed it back. */
+  let sessionHeld = false;
 
   const unsubscribeAll = () => {
     for (const subscription of subscriptions) attempt(() => subscription?.remove?.());
     subscriptions = [];
   };
+  // Idempotent, and safe before `start`: the session is handed back only if this took it (the
+  // app counts the session's holders; a release it never took could free the composer's).
   const release = () => {
     const wasRecording = recording;
     recording = false;
     unsubscribeAll();
     if (wasRecording) attempt(() => audio.toggleRecording(false));
+    if (!sessionHeld) return;
+    sessionHeld = false;
     if (hasFunction(audio, "releaseAudioSession")) attempt(() => audio.releaseAudioSession());
   };
 
@@ -369,6 +375,7 @@ export function createNativePcmRecorder(options: { keepAudio: boolean }): PcmRec
       }
       const ready = await audio.initialize();
       if (ready === false) throw new MediaError("unavailable", "The audio engine did not start.");
+      sessionHeld = true;
       kept = [];
       bytes = 0;
       stopping = false;

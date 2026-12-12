@@ -71,6 +71,8 @@ export function VoiceInputComponent({ def, scope, a11y }: ComponentProps) {
   const spokenBusy = spoken.view.phase === "starting" || spoken.view.phase === "stopping" || spoken.view.phase === "transcribing";
   const fieldKeyRef = useRef(fieldKey);
   fieldKeyRef.current = fieldKey;
+  // Whether the field is still drawn after an await (a recorder it started may not be left running).
+  const mounted = useRef(true);
 
   /** Stops the recording and uploads it; works also after the field unmounted (the upload lives outside React). */
   const finish = async (mounted: boolean) => {
@@ -111,16 +113,19 @@ export function VoiceInputComponent({ def, scope, a11y }: ComponentProps) {
     return () => subscription.remove();
   }, []);
 
-  // Unmounted while recording (the row scrolled away): stop and upload what was recorded.
-  useEffect(
-    () => () => {
+  // Unmounted while recording (the row scrolled away): stop and upload what was recorded; a
+  // voice typing recording still starting is cancelled (nothing was recorded yet).
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
       if (recorder.current) void finish(false);
-      if (dictation.viewOf(fieldKeyRef.current).phase === "listening") void dictation.stop(fieldKeyRef.current);
+      const phase = dictation.viewOf(fieldKeyRef.current).phase;
+      if (phase === "listening" || phase === "starting") void dictation.stop(fieldKeyRef.current);
       player.current?.playback.release();
       player.current = null;
-    },
-    [],
-  );
+    };
+  }, []);
 
   // A stored recording replaces the one the field held, once.
   const finished = uploads.hasFinished(fieldKey);
@@ -145,7 +150,7 @@ export function VoiceInputComponent({ def, scope, a11y }: ComponentProps) {
         transport: voiceTyping.transport,
         maxSeconds,
       });
-      if (view.phase !== "failed" || !view.problem) return;
+      if (view.phase !== "failed" || !view.problem || !mounted.current) return;
       // The microphone itself failed: the file recorder would fail the same way (the line says why).
       if (view.problem.reason === "microphone" || view.problem.reason === "busy" || view.problem.reason === "no_microphone") return;
       // The reason goes into the notice; the line under the field is not drawn twice.
@@ -159,19 +164,30 @@ export function VoiceInputComponent({ def, scope, a11y }: ComponentProps) {
     }
     setAsking(true);
     try {
+      // A refused permission may still have opened the microphone: cancel lets go of it.
       if (!(await created.permission())) {
-        setNotice(msg("attach.microphone"));
+        await created.cancel().catch(() => undefined);
+        if (mounted.current) setNotice(msg("attach.microphone"));
+        return;
+      }
+      // Removed from the screen meanwhile: nothing was recorded; let go of the microphone.
+      if (!mounted.current) {
+        await created.cancel().catch(() => undefined);
         return;
       }
       await created.start();
+      if (!mounted.current) {
+        await created.cancel().catch(() => undefined);
+        return;
+      }
       recorder.current = created;
       setElapsed(0);
       setRecording(true);
     } catch (error) {
       await created.cancel().catch(() => undefined);
-      setNotice(mediaErrorMessage(error));
+      if (mounted.current) setNotice(mediaErrorMessage(error));
     } finally {
-      setAsking(false);
+      if (mounted.current) setAsking(false);
     }
   };
 

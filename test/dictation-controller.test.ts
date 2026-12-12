@@ -3,7 +3,9 @@
  * requests: one dictation holds the microphone at a time; the audio goes out in numbered chunks;
  * the final text is written once, by the field that started it if it is drawn, else by the
  * field's other writer, else when a writer comes; a `VoiceInput` recording is handed to the
- * upload registry. Refusals end it without opening the microphone.
+ * upload registry. Every way a dictation ends (refused, failed, interrupted, cancelled, stopped,
+ * the app in the background) lets go of the recorder exactly once, also when it ends while
+ * the recorder or the daemon side is still being started.
  */
 import { describe, expect, it } from "vitest";
 import type { PcmRecorder, RecordedAudio } from "../client/media/types";
@@ -12,23 +14,46 @@ import { DictationController, type DictationTransport } from "../client/state/di
 import { decodeChunk, type AttachmentRef } from "../shared/attachments";
 import type { DictationTarget } from "../shared/dictation";
 
-function fakeRecorder(options: { permission?: boolean; startError?: Error } = {}) {
+function deferred<T = void>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+/**
+ * A microphone like the browser's: asking for permission opens the stream (`getUserMedia`), and
+ * only stop or cancel closes it. `open` counts streams not closed; `releases` counts stops and
+ * cancels. `gate` holds `start` until it is opened.
+ */
+function fakeRecorder(options: { permission?: boolean; startError?: Error; gate?: Promise<void> } = {}) {
   const data = new Set<(chunk: Uint8Array) => void>();
   const interrupted = new Set<() => void>();
-  const state = { started: false, stopped: false, cancelled: false };
+  const state = { started: false, stopped: false, cancelled: false, open: 0, releases: 0 };
   const recorder: PcmRecorder = {
-    permission: async () => options.permission ?? true,
+    permission: async () => {
+      const granted = options.permission ?? true;
+      if (granted) state.open = 1;
+      return granted;
+    },
     start: async () => {
+      if (options.gate) await options.gate;
       if (options.startError) throw options.startError;
+      state.open = 1;
       state.started = true;
     },
     elapsedMs: () => 0,
     stop: async (): Promise<RecordedAudio> => {
       state.stopped = true;
+      state.open = 0;
+      state.releases += 1;
       return { name: "voice.wav", mimeType: "audio/wav", size: 0, previewUri: "blob:preview", durationMs: 1000, read: async () => new Uint8Array(0) };
     },
     cancel: async () => {
       state.cancelled = true;
+      state.open = 0;
+      state.releases += 1;
     },
     onData: (listener) => {
       data.add(listener);
@@ -39,16 +64,23 @@ function fakeRecorder(options: { permission?: boolean; startError?: Error } = {}
       return () => interrupted.delete(listener);
     },
   };
-  return { recorder, state, speak: (bytes: number) => data.forEach((listener) => listener(new Uint8Array(bytes).fill(7))), interrupt: () => interrupted.forEach((listener) => listener()) };
+  return {
+    recorder,
+    state,
+    listeners: () => data.size + interrupted.size,
+    speak: (bytes: number) => data.forEach((listener) => listener(new Uint8Array(bytes).fill(7))),
+    interrupt: () => interrupted.forEach((listener) => listener()),
+  };
 }
 
-function fakeTransport(options: { start?: { ok: boolean; reason?: string; detail?: string } } = {}) {
+function fakeTransport(options: { start?: { ok: boolean; reason?: string; detail?: string }; startGate?: Promise<void> } = {}) {
   const calls: { name: string; input: unknown }[] = [];
   const chunks: { id: string; index: number; size: number }[] = [];
   const transport: DictationTransport = {
     status: async () => ({ available: true }),
     start: async (input) => {
       calls.push({ name: "start", input });
+      if (options.startGate) await options.startGate;
       return options.start ?? { ok: true };
     },
     chunk: async (bytes) => {
@@ -69,11 +101,21 @@ function fakeTransport(options: { start?: { ok: boolean; reason?: string; detail
 }
 
 function setup(recorderOptions: Parameters<typeof fakeRecorder>[0] = {}) {
-  const mic = fakeRecorder(recorderOptions);
+  let mic = fakeRecorder(recorderOptions);
+  const mics = [mic];
   const adopted: { key: string; ref: AttachmentRef; preview: string | null }[] = [];
   let background: (() => void) | null = null;
+  let created = 0;
   const controller = new DictationController({
-    createRecorder: () => mic.recorder,
+    // A new recorder for each dictation, as the app makes one.
+    createRecorder: () => {
+      created += 1;
+      if (created > 1) {
+        mic = fakeRecorder(recorderOptions);
+        mics.push(mic);
+      }
+      return mic.recorder;
+    },
     onBackground: (listener) => {
       background = listener;
       return () => {
@@ -82,7 +124,16 @@ function setup(recorderOptions: Parameters<typeof fakeRecorder>[0] = {}) {
     },
     adopt: (key, ref, preview) => adopted.push({ key, ref, preview }),
   });
-  return { controller, mic, adopted, goBackground: () => background?.() };
+  return {
+    controller,
+    get mic() {
+      return mic;
+    },
+    mics,
+    adopted,
+    goBackground: () => background?.(),
+    hasBackgroundListener: () => background !== null,
+  };
 }
 
 const TEXT: DictationTarget = { kind: "text" };
@@ -152,13 +203,21 @@ describe("a dictation into a text field", () => {
     expect(controller.viewOf("field").phase).toBe("listening");
   });
 
-  it("a refusal of the daemon side ends it before the microphone opens", async () => {
-    const { controller, mic } = setup();
+  it("a refusal of the daemon side closes the microphone the permission opened, every time", async () => {
+    const t = setup();
     const { transport } = fakeTransport({ start: { ok: false, reason: "models_missing", detail: "sense-voice-int8" } });
-    const view = await controller.start({ key: "field", role: "inline", target: TEXT, transport, maxSeconds: 300 });
-    expect(view).toMatchObject({ phase: "failed", problem: { reason: "models_missing", detail: "sense-voice-int8" } });
-    expect(mic.state.started).toBe(false);
-    expect(controller.holder()).toBeNull();
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const view = await t.controller.start({ key: "field", role: "inline", target: TEXT, transport, maxSeconds: 300 });
+      expect(view).toMatchObject({ phase: "failed", problem: { reason: "models_missing", detail: "sense-voice-int8" } });
+    }
+    expect(t.mics).toHaveLength(3);
+    for (const mic of t.mics) {
+      expect(mic.state.started).toBe(false);
+      // The browser's stream from getUserMedia is closed: the microphone light goes off.
+      expect(mic.state.open).toBe(0);
+      expect(mic.state.releases).toBe(1);
+    }
+    expect(t.controller.holder()).toBeNull();
   });
 
   it("a refused microphone, or one Paseo's dictation holds, says so", async () => {
@@ -201,6 +260,120 @@ describe("a dictation into a text field", () => {
     expect(calls.map((call) => call.name)).toEqual(["start", "cancel"]);
     expect(controller.viewOf("f").phase).toBe("cancelled");
     expect(controller.holder()).toBeNull();
+  });
+});
+
+describe("letting go of the recorder", () => {
+  it("a refused microphone and a recorder that fails to start release it once", async () => {
+    const denied = setup({ permission: false });
+    await denied.controller.start({ key: "f", role: "inline", target: TEXT, transport: fakeTransport().transport, maxSeconds: 300 });
+    expect(denied.mic.state).toMatchObject({ open: 0, releases: 1 });
+    const broken = setup({ startError: new MediaError("failed", "no") });
+    await broken.controller.start({ key: "f", role: "inline", target: TEXT, transport: fakeTransport().transport, maxSeconds: 300 });
+    expect(broken.mic.state).toMatchObject({ open: 0, releases: 1 });
+    expect(broken.mic.listeners()).toBe(0);
+    expect(broken.hasBackgroundListener()).toBe(false);
+  });
+
+  it("a cancel while the recorder is starting: once it started, it is released, and nothing keeps running", async () => {
+    const gate = deferred();
+    const t = setup({ gate: gate.promise });
+    const { transport, calls } = fakeTransport();
+    const starting = t.controller.start({ key: "f", role: "inline", target: TEXT, transport, maxSeconds: 300 });
+    await flush();
+    expect(t.controller.viewOf("f").phase).toBe("starting");
+    await t.controller.cancel("f");
+    expect(t.controller.holder()).toBeNull();
+    // The recorder is still starting: it is released when it has.
+    expect(t.mic.state.releases).toBe(0);
+    gate.resolve();
+    const view = await starting;
+    expect(view.phase).toBe("cancelled");
+    expect(t.mic.state).toMatchObject({ started: true, open: 0, releases: 1 });
+    expect(t.mic.listeners()).toBe(0);
+    expect(t.hasBackgroundListener()).toBe(false);
+    expect(t.controller.elapsedMs("f")).toBe(0);
+    expect(t.controller.sessionIdOf("f")).toBeNull();
+    // The daemon side, which had accepted it, is told once.
+    expect(calls.map((call) => call.name)).toEqual(["start", "cancel"]);
+    // Stopping it now does nothing; the recorder is not released twice.
+    await t.controller.stop("f");
+    await t.controller.cancel("f");
+    expect(t.mic.state.releases).toBe(1);
+  });
+
+  it("a stop (the button, the app going to the background) while the daemon side is starting", async () => {
+    const gate = deferred();
+    const t = setup();
+    const { transport, calls } = fakeTransport({ startGate: gate.promise });
+    const starting = t.controller.start({ key: "f", role: "inline", target: TEXT, transport, maxSeconds: 300 });
+    await flush();
+    t.goBackground();
+    await flush();
+    gate.resolve();
+    expect((await starting).phase).toBe("cancelled");
+    expect(t.mic.state).toMatchObject({ started: false, open: 0, releases: 1 });
+    expect(calls.map((call) => call.name)).toEqual(["start", "cancel"]);
+    expect(t.controller.holder()).toBeNull();
+  });
+
+  it("a stop while the permission is asked", async () => {
+    const t = setup();
+    const { transport, calls } = fakeTransport();
+    const starting = t.controller.start({ key: "f", role: "inline", target: TEXT, transport, maxSeconds: 300 });
+    await t.controller.stop("f");
+    expect((await starting).phase).toBe("cancelled");
+    expect(t.mic.state).toMatchObject({ open: 0, releases: 1 });
+    expect(calls).toEqual([]);
+  });
+
+  it("the daemon side ending a dictation while it starts releases the recorder once it started", async () => {
+    const gate = deferred();
+    const t = setup({ gate: gate.promise });
+    const { transport } = fakeTransport();
+    const starting = t.controller.start({ key: "f", role: "inline", target: TEXT, transport, maxSeconds: 300 });
+    await flush();
+    const id = (t.controller as unknown as { sessions: Map<string, { id: string }> }).sessions.get("f")!.id;
+    t.controller.onSnapshot("f", id, { state: "failed", text: "", reason: "no_session" });
+    gate.resolve();
+    expect((await starting).phase).toBe("failed");
+    expect(t.mic.state).toMatchObject({ open: 0, releases: 1 });
+    expect(t.mic.listeners()).toBe(0);
+  });
+
+  it("an interruption, a stop and the daemon side ending it each release it once", async () => {
+    const interrupted = setup();
+    await interrupted.controller.start({ key: "f", role: "inline", target: TEXT, transport: fakeTransport().transport, maxSeconds: 300 });
+    interrupted.mic.interrupt();
+    await flush();
+    expect(interrupted.mic.state).toMatchObject({ open: 0, releases: 1 });
+    expect(interrupted.mic.listeners()).toBe(0);
+    expect(interrupted.hasBackgroundListener()).toBe(false);
+
+    const ended = setup();
+    await ended.controller.start({ key: "f", role: "inline", target: TEXT, transport: fakeTransport().transport, maxSeconds: 300 });
+    const id = ended.controller.sessionIdOf("f")!;
+    ended.controller.onSnapshot("f", id, { state: "failed", text: "", reason: "failed" });
+    await ended.controller.stop("f");
+    await ended.controller.cancel("f");
+    expect(ended.mic.state).toMatchObject({ open: 0, releases: 1 });
+    expect(ended.hasBackgroundListener()).toBe(false);
+  });
+
+  it("a new dictation of the same field does not lose the microphone to the old one ending late", async () => {
+    const gate = deferred();
+    const t = setup({ gate: gate.promise });
+    const { transport } = fakeTransport();
+    const first = t.controller.start({ key: "f", role: "inline", target: TEXT, transport, maxSeconds: 300 });
+    await flush();
+    await t.controller.cancel("f");
+    t.controller.forget("f");
+    gate.resolve();
+    const second = t.controller.start({ key: "f", role: "inline", target: TEXT, transport, maxSeconds: 300 });
+    await first;
+    await second;
+    expect(t.controller.viewOf("f").phase).toBe("listening");
+    expect(t.controller.holder()).toBe("f");
   });
 });
 
