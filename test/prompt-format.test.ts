@@ -15,6 +15,8 @@ import {
   QUESTION_RULE,
   STYLE_PREVIEW_RULE,
   SUB_AGENT_RULE,
+  CLAUDE_HINT_SUFFIX,
+  CLAUDE_TOOL_NAME,
   expressComponentSignatures,
   renderToolDescription,
   systemPromptHint,
@@ -108,6 +110,19 @@ describe("prompt format setting", () => {
     expect(express).toEqual({ description: renderToolDescription("express"), toolCount: 1, prompts: ["existing", systemPromptHint("express")] });
   });
 
+  it("adds the Claude sentence for a Claude agent only, before the sub-agent rule", async () => {
+    for (const format of ["json", "express"] as const) {
+      const fake = setup(ready({ format, subAgents: "hint" }));
+      const claude = await opened(fake.hooks, { ...openRequest, provider: "claude" });
+      expect(claude).toEqual({ description: renderToolDescription(format), toolCount: 1, prompts: ["existing", `${systemPromptHint(format)} ${CLAUDE_HINT_SUFFIX}`] });
+      for (const provider of ["codex", "antigravity"]) {
+        expect((await opened(fake.hooks, { ...openRequest, provider }))!.prompts, provider).toEqual(["existing", systemPromptHint(format)]);
+      }
+      const sub = await opened(fake.hooks, { ...openRequest, provider: "claude", labels: { [PARENT_AGENT_LABEL]: "parent-agent-1" } });
+      expect(sub!.prompts).toEqual(["existing", `${systemPromptHint(format)} ${CLAUDE_HINT_SUFFIX} ${SUB_AGENT_RULE}`]);
+    }
+  });
+
   it("applies a saved change to sessions opened afterwards", async () => {
     const fake = setup(ready({ format: "json" }));
     expect((await opened(fake.hooks))!.description).toBe(renderToolDescription("json"));
@@ -142,9 +157,9 @@ describe("prompt format setting", () => {
       }
     }
     expect(SUB_AGENT_RULE).toBe("If another agent started you, ask that agent in prose instead of showing a form, unless your instructions say to show the user a form.");
-    // The top-level hint, byte for byte as it was before the sub-agent rule.
+    // The top-level hint, byte for byte: candidate B of the 56-run measurement.
     expect(systemPromptHint("json")).toBe(
-      'When you need the user to decide several things at once (include or exclude items, pick options, comment per item), call a2ui_render to show a form in the chat (written as A2UI JSON in "messages") instead of asking in prose, then end your turn; the answer arrives as the next user message. If something changes afterwards, update the same form and ask again instead of proceeding. To show a form again, call it with only {"reopen":"<its surfaceId>"}; never retype the user\'s answers into it.',
+      'Default to a form whenever you need the user\'s answer: call a2ui_render (written as A2UI JSON in "messages") for any question with options, even one; approval of a plan before you proceed; feedback per item on a review or list; 2+ decisions; or a visual value (size, colour, opacity; preview it live with StylePreview). Then end your turn; the answer arrives as the next user message. Prose is right only for open questions without options, updates that need no answer, and yes/no questions with an obvious answer (just proceed). If something changes afterwards, update the same form and ask again instead of proceeding. To show a form again, call it with only {"reopen":"<its surfaceId>"}; never retype the user\'s answers into it.',
     );
     expect(systemPromptHint("express")).toBe(systemPromptHint("json").replace('A2UI JSON in "messages"', 'A2UI Express in "express"'));
   });
@@ -314,9 +329,12 @@ describe("prompt texts", () => {
     // VoiceInput", 213 -> 242): +629 and +401, 6872 and 5973 characters then.
     // Raised when the StylePreview rule began to name the weights it takes ("size, weight,
     // colour or opacity"; fontWeight "regular", "medium", "bold" or 100 to 900: 437 -> 499,
-    // 373 -> 438): +62 and +65, 6934 and 6038 characters now.
-    expect(json.length).toBe(6934);
-    expect(express.length).toBe(6038);
+    // 373 -> 438): +62 and +65, 6934 and 6038 characters then.
+    // Raised when the first line (PURPOSE) began to name every case a form is for, as the hint
+    // does since the 56-run measurement (a question with options, a plan to approve, per-item
+    // feedback, several decisions, a visual value): +112, 7046 and 6150 characters now.
+    expect(json.length).toBe(7046);
+    expect(express.length).toBe(6150);
     expect(MIX_IN_CATALOG_RULE.length).toBe(242);
     expect(OPEN_CHOICE_RULE.json.length).toBe(194);
     expect(OPEN_CHOICE_RULE.express.length).toBe(199);
@@ -329,29 +347,54 @@ describe("prompt texts", () => {
     expect(json).toContain(`\n${MIX_IN_CATALOG_RULE}\n${OPEN_CHOICE_RULE.json}\n${QUESTION_RULE.json}\n${STYLE_PREVIEW_RULE.json}\n${DATE_RANGE_RULE.json}\n`);
     expect(express).toContain(`\n${OPEN_CHOICE_RULE.express}\n${QUESTION_RULE.express}\n${STYLE_PREVIEW_RULE.express}\n${DATE_RANGE_RULE.express}\n`);
     // Without these rules each text is what it was before the plugin's catalog existed.
-    expect(json.replace(`${MIX_IN_CATALOG_RULE}\n`, "").replace(`${OPEN_CHOICE_RULE.json}\n`, "").replace(`${QUESTION_RULE.json}\n`, "").replace(`${STYLE_PREVIEW_RULE.json}\n`, "").replace(`${DATE_RANGE_RULE.json}\n`, "").replace(`${ATTACHMENT_RULE.json}\n`, "").replace(`${VOICE_RULE.json}\n`, "").length).toBe(4727);
-    expect(express.replace(`${OPEN_CHOICE_RULE.express}\n`, "").replace(`${QUESTION_RULE.express}\n`, "").replace(`${STYLE_PREVIEW_RULE.express}\n`, "").replace(`${DATE_RANGE_RULE.express}\n`, "").replace(`${ATTACHMENT_RULE.express}\n`, "").replace(`${VOICE_RULE.express}\n`, "").length).toBe(4433);
+    // (4727 and 4433 until the first line named every case a form is for: +112.)
+    expect(json.replace(`${MIX_IN_CATALOG_RULE}\n`, "").replace(`${OPEN_CHOICE_RULE.json}\n`, "").replace(`${QUESTION_RULE.json}\n`, "").replace(`${STYLE_PREVIEW_RULE.json}\n`, "").replace(`${DATE_RANGE_RULE.json}\n`, "").replace(`${ATTACHMENT_RULE.json}\n`, "").replace(`${VOICE_RULE.json}\n`, "").length).toBe(4839);
+    expect(express.replace(`${OPEN_CHOICE_RULE.express}\n`, "").replace(`${QUESTION_RULE.express}\n`, "").replace(`${STYLE_PREVIEW_RULE.express}\n`, "").replace(`${DATE_RANGE_RULE.express}\n`, "").replace(`${ATTACHMENT_RULE.express}\n`, "").replace(`${VOICE_RULE.express}\n`, "").length).toBe(4545);
     expect(json).toContain(REOPEN_RULE);
     expect(express).toContain(REOPEN_RULE);
     // The hint names the tool: 498 and 500 characters (JSON, Express) as a2ui_review_render,
     // 491 and 493 since it is a2ui_render. The description does not name the tool and kept
-    // its length (5000 and 4640).
-    expect(systemPromptHint("json").length).toBe(491);
-    expect(systemPromptHint("express").length).toBe(493);
+    // its length (5000 and 4640). Candidate B of the 56-run measurement, which names every
+    // case a form is for and when prose is right: 731 and 733.
+    expect(systemPromptHint("json").length).toBe(731);
+    expect(systemPromptHint("express").length).toBe(733);
     // An agent started by another agent gets one more sentence (134 characters, +135 with the
-    // space): 626 and 628.
+    // space): 866 and 868.
     expect(SUB_AGENT_RULE.length).toBe(134);
     for (const format of ["json", "express"] as const) {
       expect(systemPromptHint(format, { subAgent: true })).toBe(`${systemPromptHint(format)} ${SUB_AGENT_RULE}`);
     }
-    expect(systemPromptHint("json", { subAgent: true }).length).toBe(626);
-    expect(systemPromptHint("express", { subAgent: true }).length).toBe(628);
+    expect(systemPromptHint("json", { subAgent: true }).length).toBe(866);
+    expect(systemPromptHint("express", { subAgent: true }).length).toBe(868);
+    // A Claude agent gets the tool's name there (141 characters, +142 with the space): 873 and
+    // 875; a Claude sub-agent both sentences, the sub-agent rule last: 1008 and 1010.
+    expect(CLAUDE_HINT_SUFFIX.length).toBe(141);
+    for (const format of ["json", "express"] as const) {
+      expect(systemPromptHint(format, { provider: "claude" })).toBe(`${systemPromptHint(format)} ${CLAUDE_HINT_SUFFIX}`);
+      expect(systemPromptHint(format, { provider: "claude", subAgent: true })).toBe(`${systemPromptHint(format)} ${CLAUDE_HINT_SUFFIX} ${SUB_AGENT_RULE}`);
+    }
+    expect(systemPromptHint("json", { provider: "claude" }).length).toBe(873);
+    expect(systemPromptHint("json", { provider: "claude", subAgent: true }).length).toBe(1008);
+  });
+
+  it("name the tool as Claude Code lists it, for Claude agents only", () => {
+    expect(CLAUDE_TOOL_NAME).toBe("mcp__paseo__a2ui_render");
+    expect(CLAUDE_HINT_SUFFIX).toBe(
+      "Here the tool is mcp__paseo__a2ui_render; if it is listed without a schema, load it with ToolSearch first. Use it instead of AskUserQuestion.",
+    );
+    for (const format of ["json", "express"] as const) {
+      for (const provider of [undefined, "codex", "antigravity", "opencode", "Claude", "claude-acp"]) {
+        expect(systemPromptHint(format, { provider }), String(provider)).toBe(systemPromptHint(format));
+        expect(systemPromptHint(format, { provider })).not.toContain("mcp__paseo__");
+        expect(systemPromptHint(format, { provider })).not.toContain("AskUserQuestion");
+      }
+    }
   });
 
   it("name the tool a2ui_render and never its former name", () => {
     expect(RENDER_TOOL_NAME).toBe("a2ui_render");
     for (const format of ["json", "express"] as const) {
-      expect(systemPromptHint(format)).toContain("call a2ui_render to show a form");
+      expect(systemPromptHint(format)).toContain("Default to a form whenever you need the user's answer: call a2ui_render (");
       for (const text of [renderToolDescription(format), systemPromptHint(format)]) {
         expect(text).not.toContain("a2ui_review");
         expect(text).not.toContain("a2ui-review");
@@ -370,7 +413,10 @@ describe("prompt texts", () => {
       expect(text).toContain("value is a short id");
       expect(text).toContain("end your turn; do not wait or poll");
       expect(text).toContain("instead of creating a new form");
-      expect(text).toContain("ask in prose for one simple question");
+      expect(text).toContain("Ask in prose only for open questions without options.");
+      expect(text.split("\n")[0]).toBe(
+        "Show a form in the chat whenever the user has to choose: a question with options (even one), approving a plan before you proceed, feedback per item (reviews, lists), several decisions at once, or a visual value (size, colour, opacity) previewed live with StylePreview. The user taps instead of typing a reply. Ask in prose only for open questions without options.",
+      );
       expect(text).toContain('"longText" for notes and comments, "shortText" for one-line values');
       expect(systemPromptHint(format)).toContain("update the same form and ask again");
     }

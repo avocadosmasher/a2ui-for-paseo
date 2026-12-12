@@ -93,8 +93,12 @@ export function expressFunctionSignatures(): string {
   return [...signatures, `${INDEX_FUNCTION}(offset?)`].join(", ");
 }
 
+/**
+ * The first line of the description: when to show a form. Since the 56-run measurement (see
+ * `systemPromptHint`) it names every case the hint names, not only "several decisions at once".
+ */
 const PURPOSE =
-  "Show a form in the chat so the user answers several decisions at once (tick what to include, pick options, add a note per item) instead of typing a long reply. Use it for 2+ related decisions or per-item feedback; ask in prose for one simple question.";
+  "Show a form in the chat whenever the user has to choose: a question with options (even one), approving a plan before you proceed, feedback per item (reviews, lists), several decisions at once, or a visual value (size, colour, opacity) previewed live with StylePreview. The user taps instead of typing a reply. Ask in prose only for open questions without options.";
 
 /**
  * The one component of the plugin's own catalog (`shared/a2ui/schemas/paseo_catalog.json`),
@@ -291,11 +295,33 @@ export const SUB_AGENT_RULE =
   "If another agent started you, ask that agent in prose instead of showing a form, unless your instructions say to show the user a form.";
 
 /**
- * One short paragraph added to the system prompt of interactive agents. An agent started by
- * another agent (`subAgent`) gets `SUB_AGENT_RULE` after it; every other agent gets the
- * paragraph alone, unchanged.
+ * The tool's name in a Claude Code session: Paseo hands plugin tools to Claude through its MCP
+ * server `paseo`, and Claude Code may list MCP tools by name only until they are loaded.
  */
-export function systemPromptHint(format: PromptFormat = "json", options: { subAgent?: boolean } = {}): string {
-  const hint = `When you need the user to decide several things at once (include or exclude items, pick options, comment per item), call ${RENDER_TOOL_NAME} to show a form in the chat (${HINT_FORMAT[format]}) instead of asking in prose, then end your turn; the answer arrives as the next user message. If something changes afterwards, update the same form and ask again instead of proceeding. To show a form again, call it with only {"reopen":"<its surfaceId>"}; never retype the user's answers into it.`;
-  return options.subAgent ? `${hint} ${SUB_AGENT_RULE}` : hint;
+export const CLAUDE_TOOL_NAME = `mcp__paseo__${RENDER_TOOL_NAME}`;
+
+/**
+ * Added to the hint of a Claude agent only (`provider` "claude"): the name the tool has there,
+ * how to load a tool listed without a schema, and that it replaces Claude Code's own
+ * AskUserQuestion (which Paseo shows as a permission prompt, not a form).
+ */
+export const CLAUDE_HINT_SUFFIX = `Here the tool is ${CLAUDE_TOOL_NAME}; if it is listed without a schema, load it with ToolSearch first. Use it instead of AskUserQuestion.`;
+
+/**
+ * One short paragraph added to the system prompt of interactive agents. A Claude agent gets
+ * `CLAUDE_HINT_SUFFIX` after it, and an agent started by another agent (`subAgent`) gets
+ * `SUB_AGENT_RULE` last.
+ *
+ * The paragraph ("candidate B") was chosen by a measurement of 56 runs (8 scenarios: six that
+ * call for a form, two for prose; Sonnet 5.5, Opus 5.5 and Antigravity gemini-4-neon, top-level
+ * agents): with the earlier paragraph ("when you need the user to decide several things at
+ * once") the Claude models showed a form in 3 of 6 form cases each (a single question, a plan
+ * to approve and a visual change went to prose, AskUserQuestion or a guessed edit); with this
+ * one 5 and 6 of 6, gemini 6 of 6 with both, and no model showed a form where prose was right.
+ * Turning Claude Code's tool search off changed nothing (Sonnet 3 of 6 either way), so the
+ * Claude sentence names the tool and how to load it instead.
+ */
+export function systemPromptHint(format: PromptFormat = "json", options: { subAgent?: boolean; provider?: string } = {}): string {
+  const hint = `Default to a form whenever you need the user's answer: call ${RENDER_TOOL_NAME} (${HINT_FORMAT[format]}) for any question with options, even one; approval of a plan before you proceed; feedback per item on a review or list; 2+ decisions; or a visual value (size, colour, opacity; preview it live with StylePreview). Then end your turn; the answer arrives as the next user message. Prose is right only for open questions without options, updates that need no answer, and yes/no questions with an obvious answer (just proceed). If something changes afterwards, update the same form and ask again instead of proceeding. To show a form again, call it with only {"reopen":"<its surfaceId>"}; never retype the user's answers into it.`;
+  return [hint, ...(options.provider === "claude" ? [CLAUDE_HINT_SUFFIX] : []), ...(options.subAgent ? [SUB_AGENT_RULE] : [])].join(" ");
 }

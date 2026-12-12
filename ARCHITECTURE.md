@@ -155,7 +155,7 @@ a conversion nor a new version, and keeping 1 means a document written now is st
 build of the plugin reads (zod drops the unknown key). A test pins both.
 `index.server.ts` builds two tool definitions (same name, same `execute`, different description)
 and `agent.open.before` attaches the one for the current format together with
-`systemPromptHint(format)`. A changed setting therefore reaches sessions that open after it: new
+`systemPromptHint(format, { subAgent, provider })`. A changed setting therefore reaches sessions that open after it: new
 agents, and existing agents when Paseo reopens their session (plugin reload, daemon restart, agent
 reload). Paseo reruns the hook only on plugin start/stop/reload, so an open session keeps the text
 it was given; it keeps working because both fields are always accepted.
@@ -170,7 +170,7 @@ form." The per-agent label `a2ui-for-paseo/enabled` overrides the setting: `fals
 off for any agent (checked first, before the settings are read); `true` gives a sub-agent the tool
 under `noTool` too, with the same sentence, which already allows a form when the agent's
 instructions ask for one. `true` means nothing to a top-level agent. Every agent that no other
-agent started gets the hint byte for byte as before, under both values (a test pins the text and
+agent started gets the hint without that sentence, under both values (a test pins the text and
 each combination). The decision, in order: opted out, nothing; not started by an agent, tool and
 paragraph; started by an agent: tool, paragraph and sentence when the setting is `hint` or the
 label is `true`, otherwise nothing. How the hook tells: the `agent.open.before` request has no
@@ -193,10 +193,34 @@ without edits. Express signatures follow the official positional order (a test c
 `@a2ui/agent`'s prompt generator); `weight` and `checks` are left out and checks are taught as
 trailing `?fn(...)` arguments. Both texts carry the same form-writing rules and one equivalent
 example (a test checks that they are valid and produce the same answer summary). Tests cap the
-sizes: JSON 6934 characters, Express 6038 (6872 and 5973 before the StylePreview rule named the weights, 6243 and 5572 before `AttachmentInput` and `VoiceInput`, 5891 and 5336 before `DateRangeInput`, 5445 and 4962 before `StylePreview`); the hint is 491 characters
-(JSON) and 493 (Express), 626 and 628 for a sub-agent.
+sizes: JSON 7046 characters, Express 6150 (6934 and 6038 before the first line named every case a form is for, 6872 and 5973 before the StylePreview rule named the weights, 6243 and 5572 before `AttachmentInput` and `VoiceInput`, 5891 and 5336 before `DateRangeInput`, 5445 and 4962 before `StylePreview`); the hint is 731 characters
+(JSON) and 733 (Express), 866 and 868 for a sub-agent; a Claude agent's is 142 longer (873 and
+875, 1008 and 1010 for a Claude sub-agent).
 
 Decisions recorded here:
+
+- **When to show a form: the hint and the first line name every case.** The hint (`systemPromptHint`)
+  says "Default to a form whenever you need the user's answer" and lists the cases: any question
+  with options, even one; approving a plan before proceeding; feedback per item; 2+ decisions; a
+  visual value previewed with `StylePreview`. It says when prose is right (open questions without
+  options, updates that need no answer, a yes/no question with an obvious answer) and keeps the
+  end-your-turn, update-the-same-form and reopen sentences. The description's first line
+  (`PURPOSE`) names the same cases. A Claude agent (`provider` "claude") gets one more sentence
+  (`CLAUDE_HINT_SUFFIX`): the tool is `mcp__paseo__a2ui_render` there; if it is listed without a
+  schema, load it with ToolSearch first; use it instead of AskUserQuestion. `SUB_AGENT_RULE` comes
+  last and is unchanged, so orchestration works as before. Chosen by a measurement of 56 runs
+  (2026-12-11; top-level agents started with `paseo run` in a fresh copy of a small to-do app;
+  eight scenarios: a single question with options, a plan to approve, feedback on six backlog
+  items, three decisions at once, "make the headings lighter", a mixed release form, and two that
+  call for prose; Sonnet 5.5, Opus 5.5 and Antigravity gemini-4-neon). With the earlier hint ("when
+  you need the user to decide several things at once") Sonnet and Opus showed a form in 3 of 6
+  form cases each: the single question, the plan and the visual change went to prose,
+  AskUserQuestion or an edit with guessed values. With this hint Sonnet showed one in 5 of 6 (the
+  visual change was still edited directly) and Opus in 6 of 6; gemini 6 of 6 with both. No model
+  showed a form in a prose case (0 over-use with either hint). Turning Claude Code's tool search
+  off (`ENABLE_TOOL_SEARCH=false`) made no difference with the earlier hint (Sonnet 3 of 6), so
+  the deferred schema was not the cause and the Claude sentence only names the tool and how to
+  load it. The text costs 240 more characters per session (491 -> 731).
 
 - **`OpenChoicePicker` is taught as one rule, not as a signature.** It is always present (there
   is no handshake in which the agent could learn the catalog) and cost 272 characters in JSON and

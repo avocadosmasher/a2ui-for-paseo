@@ -31,7 +31,8 @@ export function startedByAgent(labels: Readonly<Record<string, string>>): boolea
  *
  * Which agents get the tool: `a2ui-for-paseo/enabled=false` none; a top-level agent always;
  * an agent another agent started only when the setting `subAgents` is `hint` or the agent is
- * labelled `a2ui-for-paseo/enabled=true`. Such an agent's hint ends with `SUB_AGENT_RULE`.
+ * labelled `a2ui-for-paseo/enabled=true`. Such an agent's hint ends with `SUB_AGENT_RULE`. A
+ * Claude agent's hint names the tool as Claude Code lists it (`CLAUDE_HINT_SUFFIX`).
  */
 export function registerHooks(
   server: PluginServerContext,
@@ -48,7 +49,7 @@ export function registerHooks(
     const subAgent = startedByAgent(request.labels);
     // A sub-agent gets nothing, like an opted-out agent, unless the setting or its own label asks for the tool.
     if (subAgent && subAgents === "noTool" && request.labels[OPT_OUT_LABEL] !== "true") return undefined;
-    const hint = systemPromptHint(format, { subAgent });
+    const hint = systemPromptHint(format, { subAgent, provider: request.provider });
     return {
       ...request,
       tools: [...request.tools, tools[format]],
