@@ -358,9 +358,11 @@
       "no_transcript": "녹음은 저장했지만 음성 인식에 실패해 받아쓴 내용이 없습니다. {{detail}}",
       "not_stored": "녹음을 저장하지 못했습니다. {{detail}}",
       "no_session": "인식 결과가 돌아오기 전에 이 음성 입력이 끝났습니다. 다시 시도하세요. {{detail}}",
-      "salvaged": "녹음을 받아쓴 내용 없이 파일로 올립니다. {{detail}}"
+      "salvaged": "녹음을 받아쓴 내용 없이 파일로 올립니다. {{detail}}",
+      "no_speech": "(인식된 말 없음) 필드에는 아무것도 넣지 않았습니다. {{detail}}"
     },
-    "transcript": "받아쓴 내용: {{text}}"
+    "transcript": "받아쓴 내용: {{text}}",
+    "noSpeech": "받아쓴 내용: (인식된 말 없음)"
   },
   "time": {
     "hourCycle": "12",

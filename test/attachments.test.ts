@@ -290,6 +290,15 @@ describe("what the agent reads for attachments", () => {
     expect(summarizeInputs(state, FUNCTIONS)).toContain('    transcript: "Ship it \\"now\\"\\nplease"');
   });
 
+  it("an empty transcript tells the agent that no speech was recognised, never an empty quote", () => {
+    for (const transcript of ["", "  \n "]) {
+      const state = { ...stateOf(form()), dataModel: { pics: [], docs: [], memo: { ...VOICE, transcript } } };
+      const text = summarizeInputs(state, FUNCTIONS);
+      expect(text).toContain("    transcript: (no speech recognised: speech recognition heard no words in this recording)");
+      expect(text).not.toContain('transcript: ""');
+    }
+  });
+
   it("a form without attachment fields says so, and reads as before", () => {
     const plain = stateOf(create([{ id: "root", component: "TextField", label: "Name", value: { "@path": "/name" } }], { name: "x" }));
     expect(summarizeAnswers(plain, FUNCTIONS)).toEqual({ lines: ["- Name: x"], openChoice: false, attachments: false });

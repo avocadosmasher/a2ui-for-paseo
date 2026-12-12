@@ -4,7 +4,7 @@
  * each state, the line under the field, and the wording of every reason.
  */
 import { describe, expect, it } from "vitest";
-import { dictatable, dictationLine, micButton, problemMessage } from "../client/components/dictation-logic";
+import { dictatable, dictationLine, micButton, problemMessage, transcriptLine } from "../client/components/dictation-logic";
 import { DICTATION_IDLE, DICTATION_REASONS, dictationStep, type DictationView } from "../shared/dictation";
 
 const run = (...events: Parameters<typeof dictationStep>[1][]): DictationView => events.reduce(dictationStep, DICTATION_IDLE);
@@ -59,6 +59,26 @@ describe("the line under the field", () => {
     expect(dictationLine(failed, 0, 300)).toEqual({ message: { key: "voiceTyping.reason.models_missing", values: { detail: "sense-voice-int8" } }, danger: true });
     const saved = run({ type: "start" }, { type: "started" }, { type: "final", text: "", note: { reason: "no_transcript", detail: "timeout" } });
     expect(dictationLine(saved, 0, 60)).toEqual({ message: { key: "voiceTyping.reason.no_transcript", values: { detail: "timeout" } }, danger: false });
+  });
+
+  it("a text dictation whose words came back empty says that no speech was recognised (nothing is written)", () => {
+    for (const text of ["", "   "]) {
+      const empty = run({ type: "start" }, { type: "started" }, { type: "stop" }, { type: "sent" }, { type: "final", text });
+      expect(empty).toMatchObject({ phase: "done", note: { reason: "no_speech" } });
+      expect(dictationLine(empty, 0, 300)).toEqual({ message: { key: "voiceTyping.reason.no_speech", values: { detail: "" } }, danger: false });
+    }
+    // A recording (it has a reference) shows its own transcript line instead; a note it came with is kept.
+    const ref = { id: "a".repeat(24), name: "voice.wav", mimeType: "audio/wav", size: 44, kind: "audio" as const, transcript: "" };
+    expect(run({ type: "start" }, { type: "started" }, { type: "final", text: "", ref }).note).toBeUndefined();
+    expect(run({ type: "start" }, { type: "started" }, { type: "final", text: "", note: { reason: "salvaged" } }).note).toEqual({ reason: "salvaged" });
+  });
+
+  it("a recording's transcript line: the words, or that no speech was recognised, or nothing without a transcript", () => {
+    const ref = { id: "a".repeat(24), name: "voice.wav", mimeType: "audio/wav", size: 44, kind: "audio" as const };
+    expect(transcriptLine({ ...ref, transcript: "ship it" })).toEqual({ key: "voiceTyping.transcript", values: { text: "ship it" } });
+    expect(transcriptLine({ ...ref, transcript: "" })).toEqual({ key: "voiceTyping.noSpeech" });
+    expect(transcriptLine({ ...ref, transcript: " \n" })).toEqual({ key: "voiceTyping.noSpeech" });
+    expect(transcriptLine(ref)).toBeNull();
   });
 
   it("words every reason, with the daemon's detail where there is one", () => {

@@ -130,6 +130,9 @@ function attachmentAnswer(node: VisitedNode, name: string, resolve: AttachmentRe
   return [`${name}: ${refs.length} ${refs.length === 1 ? "file" : "files"}`, ...refs.map((ref) => `- ${fileLine(ref, resolve?.(ref))}`)];
 }
 
+/** What the agent reads for a recording whose speech recognition heard no words. */
+export const NO_SPEECH = "(no speech recognised: speech recognition heard no words in this recording)";
+
 /** The answer of a `VoiceInput`: the recording's length and file, or that there is none; a transcript, when there is one, under it. */
 function voiceAnswer(node: VisitedNode, name: string, resolve: AttachmentResolver | undefined): string[] {
   const ref = readAttachmentRef(evaluateSafe(node.component.value, node.scope).value);
@@ -139,7 +142,9 @@ function voiceAnswer(node: VisitedNode, name: string, resolve: AttachmentResolve
   // On a submit the daemon's facts word it: the transcript its speech recognition stored with
   // the file (voice typing), never one a device wrote into the reference.
   const transcript = facts ? facts.stored?.transcript : ref.transcript;
-  return transcript !== undefined ? [line, `transcript: ${quoteTyped(transcript)}`] : [line];
+  if (transcript === undefined) return [line];
+  // Empty words are said in so many words: an empty quote reads like a lost transcript.
+  return [line, `transcript: ${transcript.trim() === "" ? NO_SPEECH : quoteTyped(transcript)}`];
 }
 
 /**

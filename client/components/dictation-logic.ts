@@ -2,6 +2,7 @@
  * Every decision of voice typing's microphone button and status line, as pure functions
  * (`test/dictation-ui-logic.test.ts`); `./DictationButton.tsx` only draws them.
  */
+import type { AttachmentRef } from "../../shared/attachments";
 import type { DictationProblem, DictationReason, DictationView } from "../../shared/dictation";
 import { msg, type Message, type MessageKey } from "../message";
 import { recordingClock } from "./attachment-logic";
@@ -58,6 +59,7 @@ const REASON_KEYS: Record<DictationReason, MessageKey> = {
   not_stored: "voiceTyping.reason.not_stored",
   no_session: "voiceTyping.reason.no_session",
   salvaged: "voiceTyping.reason.salvaged",
+  no_speech: "voiceTyping.reason.no_speech",
 };
 
 /** A reason in the app's language; `detail` is the daemon's own text (or a model id), shown as it is. */
@@ -81,4 +83,14 @@ export function dictationLine(view: DictationView, elapsedMs: number, maxSeconds
     default:
       return null;
   }
+}
+
+/**
+ * The line under a recording made with voice typing: its words, or "(no speech recognised)" when
+ * speech recognition heard none (an empty transcript is said, never shown as nothing); none for a
+ * recording without a transcript (a file recording, or recognition failed).
+ */
+export function transcriptLine(ref: AttachmentRef): Message | null {
+  if (ref.transcript === undefined) return null;
+  return ref.transcript.trim() === "" ? msg("voiceTyping.noSpeech") : msg("voiceTyping.transcript", { text: ref.transcript });
 }

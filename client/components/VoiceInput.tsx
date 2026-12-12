@@ -34,7 +34,7 @@ import { subscribeUploads, uploads, uploadsVersion } from "../state/uploads-inst
 import { ActionButton, Detail, ProgressBar, SquareButton, Thumbnail } from "./attachment-parts";
 import { mediaErrorMessage, recordingClock, recordingDetail, recordingDone, refusalMessage, voicePhase } from "./attachment-logic";
 import { DictationLine, DictationListener, useFieldDictation } from "./DictationButton";
-import { problemMessage } from "./dictation-logic";
+import { problemMessage, transcriptLine } from "./dictation-logic";
 import { boundPath, CheckMessages, useFailingChecks, useInputName, useShownLabel } from "./shared";
 import type { ComponentProps } from "./types";
 
@@ -198,6 +198,7 @@ export function VoiceInputComponent({ def, scope, a11y }: ComponentProps) {
   };
 
   const localUri = ref ? (uploads.previewOf(ref.id) ?? null) : null;
+  const transcript = ref ? transcriptLine(ref) : null;
   const togglePlay = () => {
     if (!localUri || !ref) return;
     if (player.current?.uri !== localUri) {
@@ -240,7 +241,7 @@ export function VoiceInputComponent({ def, scope, a11y }: ComponentProps) {
               {t("voice.recording")}
             </Text>
             <Detail text={say(t, recordingDetail(ref))} theme={theme} selectable={selectable} />
-            {ref.transcript !== undefined && ref.transcript !== "" ? <Detail text={t("voiceTyping.transcript", { text: ref.transcript })} theme={theme} selectable={selectable} /> : null}
+            {transcript ? <Detail text={say(t, transcript)} theme={theme} selectable={selectable} /> : null}
           </View>
           {localUri && caps.play ? <SquareButton icon={playing ? "Pause" : "Play"} label={t(playing ? "voice.pause" : "voice.play")} onPress={togglePlay} theme={theme} /> : null}
           <SquareButton

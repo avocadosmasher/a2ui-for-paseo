@@ -45,6 +45,11 @@ export const DICTATION_REASONS = [
    * the daemon side could not store it, or the user stopped waiting for the words; `detail` says why.
    */
   "salvaged",
+  /**
+   * The words came back empty: speech recognition heard no words (silence, noise, or speech too
+   * quiet for it). Nothing is written into a text field; a recording keeps an empty transcript.
+   */
+  "no_speech",
 ] as const;
 export type DictationReason = (typeof DICTATION_REASONS)[number];
 
@@ -123,9 +128,12 @@ export function dictationStep(view: DictationView, event: DictationEvent): Dicta
       return view.phase === "listening" ? { ...view, phase: "stopping" } : view;
     case "sent":
       return view.phase === "stopping" ? { ...view, phase: "transcribing" } : view;
-    case "final":
+    case "final": {
       if (view.phase === "starting") return view;
-      return { ...view, phase: "done", text: event.text, partial: event.text, ...(event.ref ? { ref: event.ref } : {}), ...(event.note ? { note: event.note } : {}) };
+      // Empty words into a text field are said, not silently dropped (a recording shows its own line).
+      const note = event.note ?? (!event.ref && event.text.trim() === "" ? { reason: "no_speech" as const } : undefined);
+      return { ...view, phase: "done", text: event.text, partial: event.text, ...(event.ref ? { ref: event.ref } : {}), ...(note ? { note } : {}) };
+    }
     case "error":
       return { ...view, phase: "failed", problem: event.problem };
     case "cancel":
