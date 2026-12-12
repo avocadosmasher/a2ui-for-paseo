@@ -21,10 +21,10 @@
  * server runs it at start and every `SWEEP_INTERVAL_MS`.
  */
 import { createHash, randomBytes } from "node:crypto";
-import { appendFile, mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readFile, readdir, rename, rm, rmdir, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { isAbsolute, join, resolve } from "node:path";
-import { decodeChunk, readAttachmentRef, sniffImageType, storedFileName, type AttachmentKind, type AttachmentRef } from "../../shared/attachments";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { ATTACHMENT_ID, decodeChunk, readAttachmentRef, sniffImageType, storedFileName, type AttachmentKind, type AttachmentRef } from "../../shared/attachments";
 
 export const UNSUBMITTED_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 export const SUBMITTED_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
@@ -54,6 +54,23 @@ export function folderName(id: string): string {
   if (/^[A-Za-z0-9_-]{1,64}$/.test(id)) return id;
   const cleaned = id.replace(/[^A-Za-z0-9_-]+/g, "_").slice(0, 40);
   return `${cleaned}-${createHash("sha256").update(id).digest("hex").slice(0, 12)}`;
+}
+
+/**
+ * `path` when it lies strictly inside `base`; throws otherwise. Every folder and file the store
+ * reads, writes or deletes is built through this, so no id, name or `meta.json` can make it touch
+ * anything outside the uploads folder of its own agent and form (defence in depth: the request
+ * schemas already refuse such ids).
+ */
+export function inside(base: string, path: string): string {
+  const rel = relative(resolve(base), resolve(path));
+  if (rel === "" || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) throw new Error(`Refused a path outside ${base}: ${path}`);
+  return resolve(path);
+}
+
+/** A plain file name: no folder, not `.` or `..`. */
+function plainName(name: string): boolean {
+  return name !== "" && name !== "." && name !== ".." && !/[\\/\0]/.test(name);
 }
 
 /** A refusal the RPC turns into `{ ok: false, code, reason }`. */
@@ -128,6 +145,31 @@ async function exists(path: string): Promise<boolean> {
   }
 }
 
+/** Removes `dir` only if it is empty now; a folder that is not empty (or gone) is left as it is. */
+async function removeIfEmpty(dir: string): Promise<void> {
+  try {
+    await rmdir(dir);
+  } catch (error) {
+    const code = (error as { code?: unknown }).code;
+    if (code !== "ENOTEMPTY" && code !== "EEXIST" && code !== "ENOENT" && code !== "EBUSY" && code !== "EPERM") throw error;
+  }
+}
+
+/**
+ * Creates `dir` and its parents. The sweep may remove an empty parent between the steps of a
+ * recursive `mkdir` (it removes only empty folders, so never one this has finished); then try again.
+ */
+async function makeDir(dir: string): Promise<void> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      await mkdir(dir, { recursive: true });
+      return;
+    } catch (error) {
+      if ((error as { code?: unknown }).code !== "ENOENT" || attempt >= 3) throw error;
+    }
+  }
+}
+
 export class AttachmentStore {
   private readonly uploads = new Map<string, Upload>();
 
@@ -140,12 +182,26 @@ export class AttachmentStore {
     return join(this.root, "uploads");
   }
 
-  surfaceDir(agentId: string, surfaceId: string): string {
-    return join(this.uploadsRoot, folderName(agentId), folderName(surfaceId));
+  private agentDir(agentId: string): string {
+    return inside(this.uploadsRoot, join(this.uploadsRoot, folderName(agentId)));
   }
 
-  private itemDir(agentId: string, surfaceId: string, id: string): string {
-    return join(this.surfaceDir(agentId, surfaceId), id);
+  surfaceDir(agentId: string, surfaceId: string): string {
+    const agentDir = this.agentDir(agentId);
+    return inside(agentDir, join(agentDir, folderName(surfaceId)));
+  }
+
+  /** The folder of one attachment, or null when `id` is not an id this store gives (`ATTACHMENT_ID`). */
+  private itemDir(agentId: string, surfaceId: string, id: string): string | null {
+    if (!ATTACHMENT_ID.test(id)) return null;
+    const surfaceDir = this.surfaceDir(agentId, surfaceId);
+    return inside(surfaceDir, join(surfaceDir, id));
+  }
+
+  /** The folder for a new attachment (a random id). */
+  private newItem(agentId: string, surfaceId: string): { id: string; dir: string } {
+    const id = randomBytes(12).toString("hex");
+    return { id, dir: this.itemDir(agentId, surfaceId, id)! };
   }
 
   /** Bytes stored and being uploaded for one form. */
@@ -162,8 +218,8 @@ export class AttachmentStore {
       return total;
     }
     for (const id of ids) {
-      if (this.uploads.has(id)) continue;
-      const meta = await this.readMeta(join(dir, id));
+      if (this.uploads.has(id) || !ATTACHMENT_ID.test(id)) continue;
+      const meta = await this.readMeta(inside(dir, join(dir, id)));
       if (meta) total += meta.size;
     }
     return total;
@@ -174,9 +230,8 @@ export class AttachmentStore {
     if ((await this.surfaceBytes(input.agentId, input.surfaceId)) + input.size > surfaceLimit) {
       throw new AttachmentError("too_large", "surface_full", "This form holds as many attached bytes as it may; remove a file first.");
     }
-    const id = randomBytes(12).toString("hex");
-    const dir = this.itemDir(input.agentId, input.surfaceId, id);
-    await mkdir(dir, { recursive: true });
+    const { id, dir } = this.newItem(input.agentId, input.surfaceId);
+    await makeDir(dir);
     await writeFile(join(dir, PART), new Uint8Array());
     this.uploads.set(id, { input, id, dir, received: 0, nextIndex: 0, lastLength: 0, lastActivity: this.now(), queue: Promise.resolve() });
     return id;
@@ -247,9 +302,8 @@ export class AttachmentStore {
     if ((await this.surfaceBytes(input.agentId, input.surfaceId)) + bytes.length > surfaceLimit) {
       throw new AttachmentError("too_large", "surface_full", "This form holds as many attached bytes as it may; remove a file first.");
     }
-    const id = randomBytes(12).toString("hex");
-    const dir = this.itemDir(input.agentId, input.surfaceId, id);
-    await mkdir(dir, { recursive: true });
+    const { id, dir } = this.newItem(input.agentId, input.surfaceId);
+    await makeDir(dir);
     const file = storedFileName(input.name, input.mimeType);
     await writeFile(join(dir, file), bytes);
     const meta: StoredMeta = {
@@ -279,8 +333,8 @@ export class AttachmentStore {
       return "removed";
     }
     const dir = this.itemDir(agentId, surfaceId, id);
-    const meta = await this.readMeta(dir);
-    if (!meta) return "missing";
+    const meta = dir ? await this.readMeta(dir) : null;
+    if (!dir || !meta) return "missing";
     if (meta.submittedAt) return "kept";
     await rm(dir, { recursive: true, force: true });
     return "removed";
@@ -288,11 +342,12 @@ export class AttachmentStore {
 
   /** A stored attachment of this form, or null. Only ids this store gave for this agent and form are found. */
   async lookup(agentId: string, surfaceId: string, id: string): Promise<StoredAttachment | null> {
-    if (!/^[0-9a-f]{24}$/.test(id)) return null;
     const dir = this.itemDir(agentId, surfaceId, id);
-    const meta = await this.readMeta(dir);
-    if (!meta || !(await exists(join(dir, meta.file)))) return null;
-    return { ref: refOf(meta), path: resolve(dir, meta.file), meta };
+    const meta = dir ? await this.readMeta(dir) : null;
+    if (!dir || !meta) return null;
+    const path = inside(dir, join(dir, meta.file));
+    if (!(await exists(path))) return null;
+    return { ref: refOf(meta), path, meta };
   }
 
   /**
@@ -310,15 +365,15 @@ export class AttachmentStore {
     const at = new Date(this.now()).toISOString();
     for (const id of new Set(ids)) {
       const dir = this.itemDir(agentId, surfaceId, id);
-      const meta = await this.readMeta(dir);
-      if (meta) await this.writeMeta(dir, { ...meta, submittedAt: at });
+      const meta = dir ? await this.readMeta(dir) : null;
+      if (dir && meta) await this.writeMeta(dir, { ...meta, submittedAt: at });
     }
   }
 
   /** The agent was archived: every file of it goes. */
   async removeAgent(agentId: string): Promise<void> {
     for (const upload of [...this.uploads.values()]) if (upload.input.agentId === agentId) this.uploads.delete(upload.id);
-    await rm(join(this.uploadsRoot, folderName(agentId)), { recursive: true, force: true });
+    await rm(this.agentDir(agentId), { recursive: true, force: true });
   }
 
   /** Removes what has outlived its time (see the module comment). Returns how many attachments went. */
@@ -332,12 +387,12 @@ export class AttachmentStore {
       }
     }
     for (const agent of await this.list(this.uploadsRoot)) {
-      const agentDir = join(this.uploadsRoot, agent);
+      const agentDir = inside(this.uploadsRoot, join(this.uploadsRoot, agent));
       for (const surface of await this.list(agentDir)) {
-        const surfaceDir = join(agentDir, surface);
+        const surfaceDir = inside(agentDir, join(agentDir, surface));
         for (const id of await this.list(surfaceDir)) {
           if (this.uploads.has(id)) continue;
-          const dir = join(surfaceDir, id);
+          const dir = inside(surfaceDir, join(surfaceDir, id));
           const meta = await this.readMeta(dir);
           let expired: boolean;
           if (meta) {
@@ -353,9 +408,12 @@ export class AttachmentStore {
             removed += 1;
           }
         }
-        if ((await this.list(surfaceDir)).length === 0) await rm(surfaceDir, { recursive: true, force: true });
+        // Only a folder that is empty at this moment: an upload may have begun in it since it
+        // was listed (`rmdir` refuses a folder that is not empty; a recursive removal would take
+        // the new upload with it).
+        await removeIfEmpty(surfaceDir);
       }
-      if ((await this.list(agentDir)).length === 0) await rm(agentDir, { recursive: true, force: true });
+      await removeIfEmpty(agentDir);
     }
     return removed;
   }
@@ -376,7 +434,7 @@ export class AttachmentStore {
   private async readMeta(dir: string): Promise<StoredMeta | null> {
     try {
       const parsed = JSON.parse(await readFile(join(dir, META), "utf8")) as Partial<StoredMeta>;
-      if (parsed.version !== 1 || typeof parsed.file !== "string" || typeof parsed.createdAt !== "string") return null;
+      if (parsed.version !== 1 || typeof parsed.file !== "string" || !plainName(parsed.file) || typeof parsed.createdAt !== "string") return null;
       if (!readAttachmentRef(parsed)) return null;
       return parsed as StoredMeta;
     } catch {

@@ -1,6 +1,7 @@
 /** Client -> server RPC contracts. */
 import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
+import { ATTACHMENT_ID } from "../attachments";
 
 /**
  * One user edit: write `value` at the JSON Pointer `path` of the surface data model.
@@ -166,6 +167,21 @@ export const resolveConflictRpc = defineRpc({
   output: resultSchema,
 });
 
+/**
+ * Ids that become part of a path on the daemon's disk (the attachment requests, voice typing).
+ * The agent's and the form's ids are folded into safe folder names by the store (`folderName`);
+ * here they are only bounded. An attachment id is always one the daemon gave: 24 hex digits.
+ */
+export const MAX_ID_CHARS = 512;
+export const boundedId = z.string().min(1).max(MAX_ID_CHARS);
+export const attachmentIdSchema = z.string().regex(ATTACHMENT_ID);
+const attachmentRef = { agentId: boundedId, surfaceId: boundedId };
+
+/** The largest file the requests talk about (far above any field's limit, which the daemon checks). */
+const MAX_UPLOAD_BYTES = 1024 * 1024 * 1024;
+/** The longest recording length a request may name (far above `VoiceInput`'s 600 s). */
+const MAX_DURATION_MS = 24 * 60 * 60 * 1000;
+
 /** An attachment reference (`shared/attachments.ts`) as the daemon hands it back after an upload. */
 export const attachmentRefSchema = z.object({
   id: z.string(),
@@ -194,13 +210,13 @@ export type UploadRpcResult = z.infer<typeof uploadResultSchema>;
 export const attachmentBeginRpc = defineRpc({
   name: "attachment.begin",
   input: z.object({
-    ...surfaceRef,
-    componentId: z.string().min(1),
+    ...attachmentRef,
+    componentId: boundedId,
     name: z.string().max(255),
     mimeType: z.string().max(127),
-    size: z.number().int().nonnegative(),
+    size: z.number().int().nonnegative().max(MAX_UPLOAD_BYTES),
     kind: z.enum(["image", "file", "audio"]),
-    durationMs: z.number().int().nonnegative().optional(),
+    durationMs: z.number().int().nonnegative().max(MAX_DURATION_MS).optional(),
   }),
   output: uploadResultSchema,
 });
@@ -218,13 +234,13 @@ export const attachmentChunkRpc = defineRpc({
 /** Completes an upload whose bytes all arrived; answers with the reference. */
 export const attachmentFinishRpc = defineRpc({
   name: "attachment.finish",
-  input: z.object({ ...surfaceRef, id: z.string().min(1) }),
+  input: z.object({ ...attachmentRef, id: attachmentIdSchema }),
   output: uploadResultSchema,
 });
 
 /** The user removed an attachment (or stopped its upload): the daemon deletes a file it never sent to the agent. */
 export const attachmentRemoveRpc = defineRpc({
   name: "attachment.remove",
-  input: z.object({ ...surfaceRef, id: z.string().min(1) }),
+  input: z.object({ ...attachmentRef, id: attachmentIdSchema }),
   output: uploadResultSchema,
 });

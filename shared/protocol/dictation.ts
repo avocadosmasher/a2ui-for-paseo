@@ -8,7 +8,7 @@
  */
 import { defineRpc, defineSubscription } from "@getpaseo/plugin";
 import { z } from "zod";
-import { attachmentRefSchema } from "./rpc";
+import { attachmentRefSchema, boundedId } from "./rpc";
 
 const sessionId = z.string().regex(/^[0-9a-f]{24}$/);
 
@@ -31,9 +31,10 @@ export const dictationTargetSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("text") }),
   z.object({
     kind: z.literal("voice"),
-    agentId: z.string().min(1),
-    surfaceId: z.string().min(1),
-    componentId: z.string().min(1),
+    agentId: boundedId,
+    surfaceId: boundedId,
+    componentId: boundedId,
+    /** Ignored by the daemon side, which takes the length from the form's own `VoiceInput` (kept for older devices). */
     maxSeconds: z.number().int().min(1).max(600),
   }),
 ]);

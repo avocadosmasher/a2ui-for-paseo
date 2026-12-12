@@ -20,6 +20,7 @@ declare module "node:fs/promises" {
   export function readFile(path: string, encoding: "utf8"): Promise<string>;
   export function rename(from: string, to: string): Promise<void>;
   export function rm(path: string, options: { recursive?: boolean; force?: boolean }): Promise<void>;
+  export function rmdir(path: string): Promise<void>;
   export function readdir(path: string): Promise<string[]>;
   export function stat(path: string): Promise<Stats>;
   export function mkdtemp(prefix: string): Promise<string>;
@@ -30,6 +31,8 @@ declare module "node:path" {
   export function join(...parts: string[]): string;
   export function resolve(...parts: string[]): string;
   export function isAbsolute(path: string): boolean;
+  export function relative(from: string, to: string): string;
+  export const sep: string;
 }
 
 declare module "node:os" {
