@@ -16,11 +16,13 @@
  * where else to attach), and every call is wrapped.
  *
  * Paseo's own composer records with a different engine (`ExpoTwoWayAudio`, raw PCM for its
- * dictation); this module does not touch it.
+ * dictation). The file recorder here does not touch it; voice typing does, through
+ * `createNativePcmRecorder` at the end of this file, with the care described there.
  */
 import { Platform, TurboModuleRegistry } from "react-native";
 import { IMAGE_MAX_SIDE, base64ToBytes, mimeOfName, scaledSize } from "../../shared/attachments";
-import { MediaError, type AudioPlayback, type MediaCapabilities, type PickedFile, type RecordedAudio, type VoiceRecorder } from "./types";
+import { PCM_BYTES_PER_SECOND, pcmToWav } from "../../shared/pcm";
+import { MediaError, type AudioPlayback, type MediaCapabilities, type PcmRecorder, type PickedFile, type RecordedAudio, type VoiceRecorder } from "./types";
 
 /** A native module or one of its objects: untyped by nature. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -292,3 +294,138 @@ export function createNativePlayer(uri: string): AudioPlayback | null {
 }
 
 export type { RecordedAudio };
+
+// ---------------------------------------------------------------------------------------
+// Raw PCM for voice typing: the app's own audio engine
+
+/**
+ * `ExpoTwoWayAudio`, the one native audio engine Paseo's composer dictates with: 16 kHz 16-bit
+ * mono PCM through its `onMicrophoneData` event, exactly what Paseo's dictation takes. Same
+ * undocumented path as above (`globalThis.expo.modules`), every function looked up at run time.
+ *
+ * The engine is shared with Paseo's composer and voice mode, so this recorder:
+ * - refuses to start while the engine is already recording (`isRecording`: the composer is
+ *   dictating) rather than take the microphone from it;
+ * - starts with `startDictation` (the capture mode the composer uses for dictation), else
+ *   `toggleRecording(true)` on an older engine;
+ * - when done, stops the capture (`toggleRecording(false)`) and hands the OS audio session back
+ *   (`releaseAudioSession`), so other apps' audio resumes. It never calls `tearDown`: the app
+ *   counts its own holders of the engine (`native-engine-lease.ts` in Paseo) and frees it when
+ *   the last of them lets go; freeing it here could pull it from under the composer (Paseo
+ *   issue #4147 was that bug between dictation and voice mode). `initialize` reuses an engine
+ *   that exists.
+ * - reports `onInterrupted` when the engine stops recording without being asked (the composer
+ *   started and stopped its own dictation meanwhile, or the OS took the microphone).
+ */
+const twoWayAudio = () => expoModule(["ExpoTwoWayAudio"]);
+
+export function nativePcmCapable(): boolean {
+  if (Platform.OS !== "ios" && Platform.OS !== "android") return false;
+  const audio = twoWayAudio();
+  return ["initialize", "toggleRecording", "addListener", "requestMicrophonePermissionsAsync"].every((name) => hasFunction(audio, name));
+}
+
+function bytesOfEvent(data: unknown): Uint8Array | null {
+  if (data instanceof Uint8Array) return data;
+  if (data instanceof ArrayBuffer) return new Uint8Array(data);
+  if (Array.isArray(data)) return Uint8Array.from(data as number[]);
+  return null;
+}
+
+export function createNativePcmRecorder(options: { keepAudio: boolean }): PcmRecorder | null {
+  if (!nativePcmCapable()) return null;
+  const audio = twoWayAudio();
+  const dataListeners = new Set<(chunk: Uint8Array) => void>();
+  const interruptListeners = new Set<() => void>();
+  let subscriptions: Native[] = [];
+  let recording = false;
+  let stopping = false;
+  let startedAt = 0;
+  let kept: Uint8Array[] = [];
+  let bytes = 0;
+
+  const unsubscribeAll = () => {
+    for (const subscription of subscriptions) attempt(() => subscription?.remove?.());
+    subscriptions = [];
+  };
+  const release = () => {
+    const wasRecording = recording;
+    recording = false;
+    unsubscribeAll();
+    if (wasRecording) attempt(() => audio.toggleRecording(false));
+    if (hasFunction(audio, "releaseAudioSession")) attempt(() => audio.releaseAudioSession());
+  };
+
+  return {
+    async permission() {
+      const current = hasFunction(audio, "getMicrophonePermissionsAsync") ? await audio.getMicrophonePermissionsAsync().catch(() => null) : null;
+      if (current?.granted === true) return true;
+      const answer = await audio.requestMicrophonePermissionsAsync();
+      return answer?.granted === true;
+    },
+    async start() {
+      if (hasFunction(audio, "isRecording") && attempt(() => audio.isRecording()) === true) {
+        throw new MediaError("busy", "Paseo's own dictation is using the microphone.");
+      }
+      const ready = await audio.initialize();
+      if (ready === false) throw new MediaError("unavailable", "The audio engine did not start.");
+      kept = [];
+      bytes = 0;
+      stopping = false;
+      subscriptions = [
+        audio.addListener("onMicrophoneData", (event: Native) => {
+          if (!recording) return;
+          const chunk = bytesOfEvent(event?.data);
+          if (!chunk || chunk.length === 0) return;
+          bytes += chunk.length;
+          if (options.keepAudio) kept.push(chunk.slice());
+          for (const listener of [...dataListeners]) listener(chunk);
+        }),
+        audio.addListener("onRecordingChange", (event: Native) => {
+          if (event?.data === false && recording && !stopping) {
+            recording = false;
+            for (const listener of [...interruptListeners]) listener();
+          }
+        }),
+      ];
+      const started = hasFunction(audio, "startDictation") ? audio.startDictation() : audio.toggleRecording(true);
+      if (started !== true) {
+        release();
+        throw new MediaError("failed", "The microphone could not start.");
+      }
+      recording = true;
+      startedAt = Date.now();
+    },
+    elapsedMs() {
+      return startedAt === 0 ? 0 : Date.now() - startedAt;
+    },
+    async stop() {
+      stopping = true;
+      const durationMs = Math.round((bytes * 1000) / PCM_BYTES_PER_SECOND);
+      release();
+      const wav = options.keepAudio ? pcmToWav(kept) : new Uint8Array(0);
+      kept = [];
+      return {
+        name: `voice-${stamp()}.wav`,
+        mimeType: "audio/wav",
+        size: wav.length,
+        previewUri: null,
+        durationMs,
+        read: async (start: number, end: number) => wav.slice(start, end),
+      };
+    },
+    async cancel() {
+      stopping = true;
+      kept = [];
+      release();
+    },
+    onData(listener) {
+      dataListeners.add(listener);
+      return () => dataListeners.delete(listener);
+    },
+    onInterrupted(listener) {
+      interruptListeners.add(listener);
+      return () => interruptListeners.delete(listener);
+    },
+  };
+}

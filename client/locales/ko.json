@@ -330,6 +330,33 @@
     "cannotPlay": "이 기기에서는 녹음을 재생할 수 없습니다.",
     "noneHere": "이 기기에서는 녹음할 수 없습니다. 대신 Paseo 메시지 입력창에서 녹음하세요."
   },
+  "dictation": {
+    "start": "{{name}}에 음성 입력",
+    "startHint": "말한 뒤 다시 누르세요. 말한 내용이 커서 위치에 들어갑니다.",
+    "stop": "음성 입력 멈추기",
+    "stopHint": "인식이 끝나면 말한 내용이 들어갑니다.",
+    "working": "말한 내용을 인식하는 중",
+    "elsewhere": "다른 칸이 듣고 있습니다. 먼저 그쪽을 멈추세요.",
+    "listening": "듣는 중 {{clock}}",
+    "heard": "듣는 중 {{clock}} · 지금까지 들은 내용: {{text}}",
+    "transcribing": "말한 내용을 인식하는 중…",
+    "voiceFallback": "받아쓰기 없이 녹음합니다: {{reason}}",
+    "reason": {
+      "disabled": "음성 입력이 꺼져 있습니다. 설정 > 플러그인 > A2UI for Paseo에서 켜세요. {{detail}}",
+      "unavailable": "이 컴퓨터에서 Paseo의 음성 인식을 쓸 수 없습니다. {{detail}}",
+      "models_missing": "Paseo의 음성 모델이 아직 내려받아지지 않았습니다({{detail}}). Paseo 설정의 음성 > 받아쓰기에서 내려받으세요.",
+      "model_downloading": "Paseo가 아직 음성 모델을 내려받는 중입니다. 잠시 뒤 다시 시도하세요. {{detail}}",
+      "daemon": "이 컴퓨터의 Paseo에 연결하지 못했습니다. {{detail}}",
+      "microphone": "마이크 권한이 없습니다. 시스템 설정에서 허용한 뒤 다시 시도하세요. {{detail}}",
+      "no_microphone": "이 기기에는 음성 입력이 쓸 수 있는 마이크가 없습니다. {{detail}}",
+      "busy": "마이크를 사용하는 중입니다(Paseo 자체 받아쓰기나 다른 칸). {{detail}}",
+      "failed": "음성 인식에 실패했습니다. {{detail}}",
+      "empty": "녹음된 내용이 없습니다. {{detail}}",
+      "no_transcript": "녹음은 저장했지만 음성 인식에 실패해 받아쓴 내용이 없습니다. {{detail}}",
+      "not_stored": "녹음을 저장하지 못했습니다. {{detail}}",
+      "no_session": "인식 결과가 돌아오기 전에 이 음성 입력이 끝났습니다. 다시 시도하세요. {{detail}}"
+    }
+  },
   "time": {
     "hourCycle": "12",
     "am": "오전 {{time}}",
@@ -477,7 +504,13 @@
     "timePicker": "방식",
     "timePickerHint": "날짜·시간 선택 창에서 시간을 고르는 방식입니다. − / + 버튼 또는 위아래로 돌리는 바퀴로 고르며, 둘 다 직접 입력으로 바꿀 수 있습니다. 바로 적용되고 모든 기기에 똑같이 쓰입니다. 에이전트가 보내고 받는 내용은 바뀌지 않습니다.",
     "timePickerSteppers": "− / + 버튼",
-    "timePickerWheels": "바퀴"
+    "timePickerWheels": "바퀴",
+    "voiceTypingTitle": "음성 입력 (실험)",
+    "voiceTyping": "음성 입력 (실험)",
+    "voiceTypingHint": "글 입력 칸에 마이크 버튼을 붙이고, 음성 녹음에 말한 내용을 받아 적습니다. Paseo를 실행하는 컴퓨터에서 Paseo 자체 음성 인식을 씁니다. 소리는 그 컴퓨터로 가며, Paseo 음성 설정이 OpenAI를 쓸 때만 OpenAI로 갑니다. 한국어는 다국어 모델이 필요하며 Paseo 설정의 음성 > 받아쓰기에서 고릅니다(예: SenseVoice, Whisper). 실험 기능이라 Paseo를 업데이트하면 동작하지 않을 수 있습니다.",
+    "voiceTypingReady": "준비됨: Paseo 음성 인식이 응답합니다.",
+    "voiceTypingChecking": "Paseo 음성 인식을 확인하는 중…",
+    "voiceTypingUnavailable": "지금은 쓸 수 없습니다: {{reason}}"
   },
   "stored": {
     "token": {

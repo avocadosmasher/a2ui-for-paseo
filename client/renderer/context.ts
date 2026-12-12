@@ -10,6 +10,7 @@ import type { Translate } from "../message";
 import type { InlineConflictRegistry } from "../state/inline-conflicts";
 import type { MaskedBases, ReviewInfo } from "../state/review";
 import type { UploadTransport } from "../state/uploads";
+import type { VoiceTyping } from "../state/voice-typing";
 
 export type Theme = PluginTimelineItemProps["theme"];
 export type Layout = PluginTimelineItemProps["layout"];
@@ -36,6 +37,8 @@ export interface RenderContextValue {
   surfaceId: string;
   /** The upload requests of attachment fields (`../state/uploads.ts`); null where none can be sent. */
   uploadTransport: UploadTransport | null;
+  /** Voice typing: the requests, and whether the microphone buttons are drawn (`../state/voice-typing.ts`). */
+  voiceTyping: VoiceTyping | null;
   /** The default catalog of the surface (`createSurface.catalogId`); null when it named none. */
   catalogId: string | null;
   /** The row's revision: it increments on every agent update. */

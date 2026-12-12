@@ -9,6 +9,7 @@ import { errorMessage } from "../../shared/eval/errors";
 import { FUNCTIONS } from "../../shared/functions/registry";
 import type { FunctionScope } from "../../shared/functions/types";
 import { isJsonObject } from "../../shared/model/json";
+import { dictationCancelRpc, dictationChunkRpc, dictationFinishRpc, dictationStartRpc, dictationStatusRpc } from "../../shared/protocol/dictation";
 import { attachmentBeginRpc, attachmentChunkRpc, attachmentFinishRpc, attachmentRemoveRpc } from "../../shared/protocol/rpc";
 import type { SurfaceRow } from "../../shared/protocol/timeline";
 import { formatTime } from "../components/datetime-text";
@@ -21,8 +22,10 @@ import { otherTextMemory } from "../state/other-text-memory";
 import { withRowDefaults } from "../state/review";
 import { saveLabel } from "../state/save-policy";
 import { useFieldEditor } from "../state/useFieldEditor";
+import type { DictationTransport } from "../state/dictation";
 import type { UploadTransport } from "../state/uploads";
 import { useSurfaceSession } from "../state/useSurfaceSession";
+import { useVoiceTyping } from "../state/voice-typing";
 import { RenderContext, type Layout, type RenderContextValue, type Theme } from "./context";
 import { FieldEditor } from "./FieldEditor";
 import { Node } from "./Node";
@@ -79,6 +82,27 @@ function useUploadTransport(): UploadTransport {
   );
 }
 
+/** The requests of voice typing, kept stable like the upload transport. */
+function useDictationTransport(): DictationTransport {
+  const status = useRpc(dictationStatusRpc);
+  const start = useRpc(dictationStartRpc);
+  const chunk = useRpc(dictationChunkRpc);
+  const finish = useRpc(dictationFinishRpc);
+  const cancel = useRpc(dictationCancelRpc);
+  const latest = useRef({ status, start, chunk, finish, cancel });
+  latest.current = { status, start, chunk, finish, cancel };
+  return useMemo<DictationTransport>(
+    () => ({
+      status: () => latest.current.status({}),
+      start: (input) => latest.current.start(input),
+      chunk: (bytes) => latest.current.chunk(bytes),
+      finish: (input) => latest.current.finish(input),
+      cancel: (input) => latest.current.cancel(input),
+    }),
+    [],
+  );
+}
+
 export function SurfaceView({ agentId, row: rawRow, theme, layout }: { agentId: string; row: SurfaceRow; theme: Theme; layout: Layout }) {
   // The app's language, for everything the plugin words itself on this form.
   const t = useT();
@@ -87,6 +111,7 @@ export function SurfaceView({ agentId, row: rawRow, theme, layout }: { agentId: 
   const row = useMemo(() => withRowDefaults(rawRow), [rawRow]);
   const session = useSurfaceSession(agentId, row);
   const uploadTransport = useUploadTransport();
+  const voiceTyping = useVoiceTyping(useDictationTransport());
   // Which conflicts show their choices next to their field; the panel lists the others' choices.
   const inlineConflicts = useMemo(createInlineConflictRegistry, []);
   const [localError, setLocalError] = useState<readonly Message[] | null>(null);
@@ -143,6 +168,7 @@ export function SurfaceView({ agentId, row: rawRow, theme, layout }: { agentId: 
     agentId,
     surfaceId: row.surfaceId,
     uploadTransport,
+    voiceTyping,
     catalogId: row.catalogId,
     revision: row.revision,
     components,

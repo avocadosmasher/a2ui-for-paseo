@@ -5,9 +5,9 @@
  * (`../web.ts`).
  */
 import { Platform } from "react-native";
-import { createWebPlayer, createWebRecorder, downscaleWebImage, pickWebFiles, webCapabilities } from "../web";
-import { createNativePlayer, createNativeRecorder, nativeCapabilities, pickNativeDocument, pickNativeImage } from "./native";
-import type { AudioPlayback, MediaCapabilities, PickedFile, VoiceRecorder } from "./types";
+import { createWebPcmRecorder, createWebPlayer, createWebRecorder, downscaleWebImage, pickWebFiles, webCapabilities, webPcmCapable } from "../web";
+import { createNativePcmRecorder, createNativePlayer, createNativeRecorder, nativeCapabilities, nativePcmCapable, pickNativeDocument, pickNativeImage } from "./native";
+import type { AudioPlayback, MediaCapabilities, PcmRecorder, PickedFile, VoiceRecorder } from "./types";
 
 export type PickSource = "gallery" | "camera" | "files";
 
@@ -32,6 +32,16 @@ export async function pickFiles(source: PickSource, imagesOnly: boolean, room: n
 
 export function createRecorder(): VoiceRecorder | null {
   return Platform.OS === "web" ? createWebRecorder() : createNativeRecorder();
+}
+
+/** Whether this device can record raw audio for voice typing. */
+export function pcmCapable(): boolean {
+  return Platform.OS === "web" ? webPcmCapable() : nativePcmCapable();
+}
+
+/** A raw 16 kHz PCM recorder for voice typing (`PcmRecorder`); null where the device has none. */
+export function createPcmRecorder(options: { keepAudio: boolean }): PcmRecorder | null {
+  return Platform.OS === "web" ? createWebPcmRecorder(options) : createNativePcmRecorder(options);
 }
 
 export function createPlayer(uri: string): AudioPlayback | null {

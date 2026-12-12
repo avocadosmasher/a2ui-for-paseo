@@ -330,6 +330,33 @@
     "cannotPlay": "The recording cannot be played here.",
     "noneHere": "Recording is not available on this device. Record it in Paseo's message box instead."
   },
+  "dictation": {
+    "start": "Voice typing in {{name}}",
+    "startHint": "Speak, then press again. Your words go in at the cursor.",
+    "stop": "Stop voice typing",
+    "stopHint": "Your words go in once they are recognized.",
+    "working": "Recognizing what you said",
+    "elsewhere": "Another field is listening. Stop it first.",
+    "listening": "Listening {{clock}}",
+    "heard": "Listening {{clock}} · heard so far: {{text}}",
+    "transcribing": "Recognizing what you said…",
+    "voiceFallback": "Recording without a transcript: {{reason}}",
+    "reason": {
+      "disabled": "Voice typing is off. Turn it on in Settings > Plugins > A2UI for Paseo. {{detail}}",
+      "unavailable": "Paseo's speech recognition is not available on this computer. {{detail}}",
+      "models_missing": "Paseo's speech model is not downloaded yet ({{detail}}). Download it in Paseo's settings: Voice > Dictation.",
+      "model_downloading": "Paseo is still downloading its speech model. Try again in a moment. {{detail}}",
+      "daemon": "Could not reach Paseo on this computer. {{detail}}",
+      "microphone": "Microphone access was not granted. Allow it in the system settings and try again. {{detail}}",
+      "no_microphone": "This device has no microphone voice typing can use. {{detail}}",
+      "busy": "The microphone is in use (Paseo's own dictation, or another field). {{detail}}",
+      "failed": "Speech recognition failed. {{detail}}",
+      "empty": "Nothing was recorded. {{detail}}",
+      "no_transcript": "The recording was saved without its words: speech recognition failed. {{detail}}",
+      "not_stored": "The recording could not be saved. {{detail}}",
+      "no_session": "This voice typing session ended before its words came back. Try again. {{detail}}"
+    }
+  },
   "time": {
     "hourCycle": "12",
     "am": "{{time}} AM",
@@ -477,7 +504,13 @@
     "timePicker": "Style",
     "timePickerHint": "How forms let you pick a time in a date or time picker: with - and + buttons, or with scroll wheels. Both can switch to typing. Applies at once, on every device. What agents send and receive does not change.",
     "timePickerSteppers": "Steppers (− / +)",
-    "timePickerWheels": "Wheels"
+    "timePickerWheels": "Wheels",
+    "voiceTypingTitle": "Voice typing (experimental)",
+    "voiceTyping": "Voice typing (experimental)",
+    "voiceTypingHint": "Adds a microphone button to text fields and writes down what is said in a voice recording. It uses Paseo's own speech recognition on the computer that runs Paseo: the audio goes there, and to OpenAI only if Paseo's voice settings use OpenAI. Korean needs a multilingual model, chosen in Paseo's settings: Voice > Dictation (for example SenseVoice or Whisper). Experimental: it may stop working after a Paseo update.",
+    "voiceTypingReady": "Ready: Paseo's speech recognition answers.",
+    "voiceTypingChecking": "Checking Paseo's speech recognition…",
+    "voiceTypingUnavailable": "Not available now: {{reason}}"
   },
   "stored": {
     "token": {

@@ -117,6 +117,17 @@ export class UploadRegistry {
     return this.previews;
   }
 
+  /**
+   * A reference stored on the daemon by other means (a `VoiceInput` recording that voice typing
+   * saved from the audio it streamed): it waits in `take` like a finished upload, with the
+   * recording this device made for playback here.
+   */
+  adopt(fieldKey: string, ref: AttachmentRef, previewUri: string | null): void {
+    if (previewUri) this.previews.set(ref.id, previewUri);
+    this.finished.set(fieldKey, [...(this.finished.get(fieldKey) ?? []), ref]);
+    this.changed(fieldKey);
+  }
+
   /** Uploads `file` for the field; resolves when it ended (the reference is then waiting in `take`). */
   start(target: UploadTarget, file: PickedFile, kind: AttachmentKind, durationMs?: number): Promise<void> {
     this.counter += 1;

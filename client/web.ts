@@ -1,6 +1,7 @@
 import { Linking, Platform } from "react-native";
 import { IMAGE_MAX_SIDE, mimeOfName, scaledSize } from "../shared/attachments";
-import { MediaError, type AudioPlayback, type MediaCapabilities, type PickedFile, type VoiceRecorder } from "./media/types";
+import { Pcm16Resampler, pcmDurationMs, pcmToWav } from "../shared/pcm";
+import { MediaError, type AudioPlayback, type MediaCapabilities, type PcmRecorder, type PickedFile, type VoiceRecorder } from "./media/types";
 
 // This plugin typechecks without the DOM library. Declare only what this module uses.
 declare const window: { open(url: string, target: string, features: string): unknown };
@@ -243,6 +244,117 @@ export function createWebPlayer(uri: string): AudioPlayback | null {
     release() {
       audio.pause();
       audio.src = "";
+    },
+  };
+}
+
+/** Whether this browser can record raw audio for voice typing (`getUserMedia` and Web Audio). */
+export function webPcmCapable(): boolean {
+  if (Platform.OS !== "web") return false;
+  const g = dom();
+  return typeof g.navigator?.mediaDevices?.getUserMedia === "function" && typeof (g.AudioContext ?? g.webkitAudioContext) === "function";
+}
+
+/**
+ * Raw audio for voice typing: the microphone through `getUserMedia`, its samples taken with a
+ * Web Audio `ScriptProcessorNode` (an `AudioWorklet` needs a module URL, which an app's content
+ * policy may refuse) and resampled from the context's rate (44.1 or 48 kHz) to 16 kHz 16-bit
+ * PCM (`Pcm16Resampler`). With `keepAudio` the recording is also kept, and `stop` hands it over
+ * as a WAV file with an object URL to play it here.
+ */
+export function createWebPcmRecorder(options: { keepAudio: boolean }): PcmRecorder | null {
+  if (!webPcmCapable()) return null;
+  const g = dom();
+  const Context = g.AudioContext ?? g.webkitAudioContext;
+  const dataListeners = new Set<(chunk: Uint8Array) => void>();
+  const interruptListeners = new Set<() => void>();
+  let stream: Dom = null;
+  let context: Dom = null;
+  let source: Dom = null;
+  let processor: Dom = null;
+  let startedAt = 0;
+  let bytes = 0;
+  let kept: Uint8Array[] = [];
+  let stopping = false;
+  const getStream = () => g.navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+  const release = () => {
+    try {
+      processor?.disconnect();
+      source?.disconnect();
+    } catch {
+      // Already disconnected.
+    }
+    processor = null;
+    source = null;
+    void context?.close?.()?.catch?.(() => undefined);
+    context = null;
+    for (const track of stream?.getTracks?.() ?? []) track.stop();
+    stream = null;
+  };
+  return {
+    async permission() {
+      try {
+        stream = await getStream();
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    async start() {
+      stream ??= await getStream();
+      stopping = false;
+      bytes = 0;
+      kept = [];
+      context = new Context();
+      if (context.state === "suspended") await context.resume?.();
+      const resampler = new Pcm16Resampler(Number(context.sampleRate) || 48000);
+      source = context.createMediaStreamSource(stream);
+      processor = context.createScriptProcessor(4096, 1, 1);
+      processor.onaudioprocess = (event: Dom) => {
+        if (!processor) return;
+        const pcm = resampler.push(event.inputBuffer.getChannelData(0));
+        if (pcm.length === 0) return;
+        bytes += pcm.length;
+        if (options.keepAudio) kept.push(pcm);
+        for (const listener of [...dataListeners]) listener(pcm);
+      };
+      source.connect(processor);
+      // A processor runs only while connected to the output; it writes nothing, so it is silent.
+      processor.connect(context.destination);
+      for (const track of stream.getTracks?.() ?? []) {
+        track.addEventListener?.("ended", () => {
+          if (stopping || !processor) return;
+          for (const listener of [...interruptListeners]) listener();
+        });
+      }
+      startedAt = Date.now();
+    },
+    elapsedMs() {
+      return startedAt === 0 ? 0 : Date.now() - startedAt;
+    },
+    async stop() {
+      stopping = true;
+      release();
+      const durationMs = pcmDurationMs(bytes);
+      const wav = options.keepAudio ? pcmToWav(kept) : new Uint8Array(0);
+      kept = [];
+      const name = `voice-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.wav`;
+      if (wav.length === 0) return { name, mimeType: "audio/wav", size: 0, previewUri: null, durationMs, read: async () => new Uint8Array(0) };
+      const blob = new g.Blob([wav], { type: "audio/wav" });
+      return { ...blobFile(blob, name, "audio/wav", g.URL.createObjectURL(blob)), durationMs };
+    },
+    async cancel() {
+      stopping = true;
+      kept = [];
+      release();
+    },
+    onData(listener) {
+      dataListeners.add(listener);
+      return () => dataListeners.delete(listener);
+    },
+    onInterrupted(listener) {
+      interruptListeners.add(listener);
+      return () => interruptListeners.delete(listener);
     },
   };
 }

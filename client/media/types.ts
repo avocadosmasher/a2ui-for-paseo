@@ -42,6 +42,18 @@ export interface VoiceRecorder {
   onData?(listener: (chunk: Uint8Array) => void): () => void;
 }
 
+/**
+ * A recorder of raw 16 kHz 16-bit mono PCM (voice typing: Paseo's dictation takes exactly this,
+ * `shared/pcm.ts`). `onData` delivers the audio while recording; `stop` hands over the recording
+ * as a WAV file when it was made with `keepAudio` (else an empty one: the daemon side keeps the
+ * audio itself). `onInterrupted` tells that something else stopped the microphone (on a phone,
+ * Paseo's own dictation shares the one native audio engine).
+ */
+export interface PcmRecorder extends VoiceRecorder {
+  onData(listener: (chunk: Uint8Array) => void): () => void;
+  onInterrupted(listener: () => void): () => void;
+}
+
 /** Plays a recording made on this device. */
 export interface AudioPlayback {
   play(): void;
@@ -66,7 +78,7 @@ export interface MediaCapabilities {
 /** Why a device action failed, so the field can say it in the app's language. */
 export class MediaError extends Error {
   constructor(
-    readonly why: "permission" | "unavailable" | "read" | "empty" | "failed",
+    readonly why: "permission" | "unavailable" | "read" | "empty" | "failed" | "busy",
     message: string,
   ) {
     super(message);
