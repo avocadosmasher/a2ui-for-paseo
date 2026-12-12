@@ -1160,24 +1160,35 @@ picker made for it, `<cache>/ImagePicker/<uuid>.jpeg` (`launchCameraAsync` delet
 - the file waits in the upload registry for that field (`offer`), which uploads it with the same
   checks as a pick there and then deletes the intent;
 - a recovery never runs while this session's own pick waits for its answer, unless the app has
-  been back for 10 s without one (`ORPHANED_PICK_MS`: Android made the activity again and dropped
-  it); whichever gets the file first takes the pick (`claim`), so it is never added twice.
+  been in front for 10 s without one (`ORPHANED_PICK_MS`: Android made the activity again and
+  dropped it; time behind the camera does not count, `activeFor`); whichever gets the file first
+  takes the pick (`claim`), so it is never added twice.
 
-**DIAG: the camera's diagnostics trail** (temporary; `client/diag/`, `server/diag/`,
-`shared/protocol/diag.ts`, call sites marked `DIAG`; `test/camera-diag.test.ts`). The owner saw no
-splash screen when coming back from the camera, so "the process was ended" is probably not what
-happened, yet the photo and the thumbnails were lost before the recovery above. To find out, a
-phone writes down: a random id made once per evaluation of the plugin's client bundle
-(`DIAG_CONTEXT`) and a runtime id kept on `globalThis` with a count of evaluations
-(`bundle_eval rt evals perf`), the app's states, every `AttachmentInput` and form row drawn and let
-go of with an instance id, the picker's launch, answer (`asset`, `cancelled`, `none`) or failure, a
-pick still unanswered 3 s and 15 s after the app came back, and what a recovery found (the result
-Android kept, the camera's file in the cache, nothing). The events go through `diag.camera` (at
-most 50 a request, a fixed set of kinds, values only numbers, booleans and short words of
-`A-Z a-z 0-9 _ -`: no image data, no names, no paths); the plugin's server writes them as lines to
-`$PASEO_HOME/plugin-data/a2ui-for-paseo/diag/camera.log` (`~/.paseo` without `PASEO_HOME`), at most
-120 a minute (the rest counted, `diag_dropped`), at most 256 KB a file (one older file,
-`camera.log.1`), with a `server_start` line when the plugin's server starts. Phones only.
+**What lost the photo, as far as the code tells** (the temporary diagnostics trail that found the
+following was removed again). On the owner's phone, with the recovery above in place, one JS
+context ran throughout, no form or field was drawn again, the app's state flipped background,
+active, background, active around the picker's launch, and the picker's promise answered with the
+photo after 4.8 s and 6.7 s: nothing was lost, and no recovery was needed. The original loss did
+not happen again, so its cause is not confirmed. The code as it was before the thumbnails from the
+daemon (`80fa019^`) was read for anything that such a flip could have reached (verified by reading
+it): its only `AppState` listeners were the outbox's save (`useSurfaceSession`: sends the edits
+not saved yet), voice typing's (it holds a dictation that runs; none ran) and the `VoiceInput`'s
+(it ended its own recording; none ran). None touched the picker's promise, the upload registry or
+the thumbnails: `uploads.ts` had no listener and no reset, a thumbnail left its map only when its
+upload or file was removed, and `AttachmentInput`'s `add` went on after the picker from its own
+closure and the module's registry, which a flip does not change. The field is drawn in the chat's
+row, not in a sheet or a `Modal` that could close with it. So the flip, which the trail shows is
+what a camera launch does, could not have dropped the photo or the thumbnails while the plugin's
+JavaScript lived; both symptoms together need it to have started anew (inferred: Android ending
+Paseo's process while the camera was in front, as the recovery assumes, or the plugin's client
+bundle evaluated again, which Paseo's registry does only for a changed bundle). The current code
+keeps both through that: the recovery, and thumbnails from the daemon.
+
+One hazard of the flip was in the recovery itself, and is fixed: a look scheduled 10.5 s after an
+"active" counted the time since that "active" even when the app had gone behind the camera again,
+so a pick still waiting could be taken for orphaned while the camera was in front. Only the time
+the app is in front now counts (`activeFor`: none while it is not; `test/pending-pick.test.ts`),
+and a field no longer drawn clears the looks it scheduled.
 
 Only the photo library and the camera (expo-image-picker); the document picker has no such API.
 The file system calls (`FileSystemFile.write`/`text`/`delete`, `FileSystemDirectory.listAsRecords`,

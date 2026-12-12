@@ -7,8 +7,7 @@
 import { AppState, Platform } from "react-native";
 import { createWebPcmRecorder, createWebPlayer, webObjectUrl, downscaleWebImage, pickWebFiles, releaseWebPreview, webCapabilities, webPcmCapable } from "../web";
 import { clearIntent, createNativePcmRecorder, createNativePlayer, writeCacheFile, nativeCapabilities, nativeExpoPlayer, nativePcmCapable, pickNativeDocument, pickNativeImage, readPickIntent, recoverNativePick, type PickPlace } from "./native";
-import { shouldRecover, type PickIntent } from "./pending-pick";
-import { diag } from "../diag/camera-diag"; // DIAG
+import { activeFor, shouldRecover, type PickIntent } from "./pending-pick";
 import { cameraPhotoName } from "../../shared/attachments";
 import { hostPlayAudio } from "../state/host-audio";
 import { playbackRoute, type PlaybackRoute } from "../state/playback";
@@ -67,13 +66,18 @@ const claim = (id: string): boolean => {
   claimed.add(id);
   return true;
 };
-let activeSince = Date.now();
+/** Since when the app is in front; null while it is not (behind the camera, in the background). */
+let activeSince: number | null = Date.now();
 let watching = false;
 function watchAppState(): void {
   if (watching) return;
   watching = true;
+  if (AppState.currentState !== "active") activeSince = null;
   AppState.addEventListener("change", (state) => {
-    if (state === "active") activeSince = Date.now();
+    // Around the camera the state flips background, active, background, active: only the time
+    // the app is in front now counts (`activeFor`).
+    if (state === "active") activeSince ??= Date.now();
+    else activeSince = null;
   });
 }
 let recovering: Promise<void> | null = null;
@@ -91,9 +95,7 @@ export function recoverPick(deliver: (intent: PickIntent, file: PickedFile) => v
   watchAppState();
   recovering ??= (async () => {
     const intent = await readPickIntent();
-    const go = intent !== null && shouldRecover({ intent, waiting: waiting > 0, activeForMs: Date.now() - activeSince });
-    // DIAG (temporary): what the look found written, and whether it went on.
-    diag("recover_check", { intent: intent !== null, ...(intent ? { pick: intent.id, age: Date.now() - intent.at } : {}), waiting, active: Date.now() - activeSince, go, claimed: intent ? claimed.has(intent.id) : false });
+    const go = intent !== null && shouldRecover({ intent, waiting: waiting > 0, activeForMs: activeFor(activeSince, Date.now()) });
     if (!intent || !go) return;
     // Taken already in this session: by its own answer, or by a recovery whose file waits for its field.
     if (claimed.has(intent.id)) return;

@@ -11,7 +11,7 @@
  * - the recovered file waits for its field to be drawn (`UploadRegistry.offer` / `takeOffered`).
  */
 import { describe, expect, it } from "vitest";
-import { ORPHANED_PICK_MS, PICK_INTENT_MAX_AGE_MS, assetOfPendingResult, decodeIntent, encodeIntent, leftoverCapture, shouldRecover, type PickIntent } from "../client/media/pending-pick";
+import { ORPHANED_PICK_MS, PICK_INTENT_MAX_AGE_MS, assetOfPendingResult, decodeIntent, encodeIntent, leftoverCapture, activeFor, shouldRecover, type PickIntent } from "../client/media/pending-pick";
 import type { PickedFile } from "../client/media/types";
 import { UploadRegistry } from "../client/state/uploads";
 
@@ -91,6 +91,15 @@ describe("when a recovery may run", () => {
     // Back for a while and still no answer: Android dropped it (the activity was made again).
     expect(shouldRecover({ intent: INTENT, waiting: true, activeForMs: 5_000 })).toBe(false);
     expect(shouldRecover({ intent: INTENT, waiting: true, activeForMs: ORPHANED_PICK_MS })).toBe(true);
+  });
+
+  it("the app back in front counts only while it is still in front: a look a flap scheduled finds it in the background again", () => {
+    // Around the camera the app's state flips background, active, background, active (seen on the
+    // owner's phone). A look scheduled by the short "active" must not take the camera's file while
+    // the camera is in front again and the pick still waits.
+    expect(activeFor(null, 50_000)).toBe(0);
+    expect(activeFor(40_000, 50_000)).toBe(10_000);
+    expect(shouldRecover({ intent: INTENT, waiting: true, activeForMs: activeFor(null, 50_000) })).toBe(false);
   });
 });
 

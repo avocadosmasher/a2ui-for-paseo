@@ -27,7 +27,6 @@ import type { UploadTransport } from "../state/uploads";
 import { useSurfaceSession } from "../state/useSurfaceSession";
 import { useRestoreHeld } from "../components/DictationButton";
 import { useVoiceTyping } from "../state/voice-typing";
-import { useDiagInstance, useDiagSender } from "../diag/camera-diag"; // DIAG
 import { RenderContext, type Layout, type RenderContextValue, type Theme } from "./context";
 import { FieldEditor } from "./FieldEditor";
 import { Node } from "./Node";
@@ -122,9 +121,6 @@ export function SurfaceView({ agentId, row: rawRow, theme, layout }: { agentId: 
   // Rows written before change tracking existed lack its fields.
   const row = useMemo(() => withRowDefaults(rawRow), [rawRow]);
   const session = useSurfaceSession(agentId, row);
-  // DIAG (temporary): this row's instance, and the request the camera's trail is sent with.
-  useDiagSender();
-  useDiagInstance("form_mount", "form_unmount");
   const uploadTransport = useUploadTransport();
   const voiceTyping = useVoiceTyping(useDictationTransport());
   // Which conflicts show their choices next to their field; the panel lists the others' choices.

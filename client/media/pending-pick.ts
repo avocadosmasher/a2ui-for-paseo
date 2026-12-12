@@ -126,6 +126,15 @@ export function leftoverCapture(entries: readonly CacheEntry[], since: number): 
 }
 
 /**
+ * How long the app has been in front: 0 while it is not (`activeSince` null: it went to the
+ * background again, as it does around the camera), so a look scheduled by a short "active" does
+ * not count time spent behind the camera.
+ */
+export function activeFor(activeSince: number | null, now: number): number {
+  return activeSince === null ? 0 : Math.max(0, now - activeSince);
+}
+
+/**
  * Whether to look for a lost pick now: only when an intent is written, and not while this app
  * session's own pick still waits for its answer, unless the app has been back for
  * `ORPHANED_PICK_MS` without one (Android made the activity again and dropped the answer).

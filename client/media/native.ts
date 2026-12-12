@@ -30,7 +30,6 @@ import { Image, Platform, TurboModuleRegistry } from "react-native";
 import { IMAGE_MAX_SIDE, base64ToBytes, bytesToBase64, cameraPhotoName, fileStamp, mimeOfName, scaledSize } from "../../shared/attachments";
 import { PCM_BYTES_PER_SECOND, pcmToWav } from "../../shared/pcm";
 import { assetOfPendingResult, decodeIntent, encodeIntent, leftoverCapture, type CacheEntry, type PickIntent, type RecoveredAsset } from "./pending-pick";
-import { diag, diagPickEnd, diagPickLaunch } from "../diag/camera-diag"; // DIAG
 import { MediaError, type AudioPlayback, type MediaCapabilities, type PcmRecorder, type PickedFile, type RecordedAudio } from "./types";
 
 /** A native module or one of its objects: untyped by nature. */
@@ -211,18 +210,13 @@ export async function pickNativeImage(source: "gallery" | "camera", place?: Pick
   const options = { mediaTypes: ["images"], allowsEditing: false, allowsMultipleSelection: false, quality: 0.8, base64: false, exif: false };
   const intent: PickIntent | null = place ? { version: 1, id: randomId(), ...place, source, at: Date.now() } : null;
   if (intent) await writeIntent(intent);
-  const diagId = intent?.id ?? randomId(); // DIAG
-  diagPickLaunch(diagId, source); // DIAG
   let result: unknown;
   try {
     result = source === "camera" ? await picker.launchCameraAsync(options) : await picker.launchImageLibraryAsync(options);
   } catch (error) {
-    diagPickEnd(diagId, { error }); // DIAG
     if (intent) await clearIntent(intent.id);
     throw error;
   }
-  // DIAG (temporary): how the picker answered.
-  diagPickEnd(diagId, { result: assetOfPendingResult(result) ? "asset" : (result as { canceled?: unknown } | null)?.canceled === true ? "cancelled" : "none" });
   // A recovery took it while this waited (the answer came late): it is that field's already.
   if (intent && claim && !claim(intent.id)) return null;
   if (intent) await clearIntent(intent.id);
@@ -389,15 +383,12 @@ export async function recoverNativePick(intent: PickIntent): Promise<PickedFile 
     } catch {
       asset = null;
     }
-    if (asset) diag("recover_pending_hit", { pick: intent.id }); // DIAG
   }
   if (!asset && intent.source === "camera") {
     const cache = appFolder("cacheDirectory");
     const found = cache ? leftoverCapture(await listFolder(`${cache}${PICKER_CACHE}`), intent.at) : null;
     if (found) asset = { uri: found, width: 0, height: 0, mimeType: "image/jpeg" };
-    if (found) diag("recover_cache_hit", { pick: intent.id }); // DIAG
   }
-  if (!asset) diag("recover_none", { pick: intent.id, kept: intent.uri !== undefined }); // DIAG
   if (!asset) return null;
   if (intent.uri !== asset.uri) await writeIntent({ ...intent, uri: asset.uri });
   return imageFile(asset, intent.source);
