@@ -39,6 +39,8 @@ export const dictationTargetSchema = z.discriminatedUnion("kind", [
     componentId: boundedId,
     /** Ignored by the daemon side, which takes the length from the form's own `VoiceInput` (kept for older devices). */
     maxSeconds: z.number().int().min(1).max(600),
+    /** False: record without speech recognition (voice typing off here); missing: words are wanted. */
+    transcribe: z.boolean().optional(),
     place: placeSchema.optional(),
   }),
 ]);

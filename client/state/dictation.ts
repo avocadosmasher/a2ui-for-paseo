@@ -359,7 +359,8 @@ export class DictationController {
       if (this.elapsedMs(session.key) >= session.maxSeconds * 1000) void this.stop(session.key);
     }, 250);
     session.cleanups.push(() => clearInterval(timer));
-    this.step(session, { type: "started" });
+    // Accepted with a reason: the recording goes on, but its words will not come (said under the field).
+    this.step(session, started.reason ? { type: "started", note: problemOfResult(started, "unavailable") } : { type: "started" });
   }
 
   /** Stops the recording; the words follow. A dictation still starting is cancelled. */

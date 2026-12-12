@@ -127,8 +127,9 @@ export function SurfaceView({ agentId, row: rawRow, theme, layout }: { agentId: 
   const inlineConflicts = useMemo(createInlineConflictRegistry, []);
   const [localError, setLocalError] = useState<readonly Message[] | null>(null);
   const surfaceKey = `${agentId}\n${row.surfaceId}`;
-  // Recordings held for this form's fields (the app was ended meanwhile) are shown again.
-  useRestoreHeld({ agentId, surfaceId: row.surfaceId, surfaceKey, transport: voiceTyping.available ? voiceTyping.transport : null });
+  // Recordings held for this form's fields (the app was ended meanwhile) are shown again; a
+  // `VoiceInput` recording is held on the daemon side also when voice typing is off.
+  useRestoreHeld({ agentId, surfaceId: row.surfaceId, surfaceKey, transport: voiceTyping.transport });
   // Before the components below read what they kept for this form: a surface id can be used
   // again after its form was deleted, and texts kept for the old form must not show in the
   // new one (`other-text-memory.ts`). Nothing is drawn from this; it only forgets.

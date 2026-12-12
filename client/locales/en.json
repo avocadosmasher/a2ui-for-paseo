@@ -311,7 +311,6 @@
     "full_other": "This field holds at most {{count}} files.",
     "empty": "“{{name}}” is empty.",
     "permission": "Access was not granted. Allow it in the system settings and try again.",
-    "microphone": "Microphone access was not granted. Allow it in the system settings and try again.",
     "unavailable": "This is not available on this device.",
     "emptyRecording": "Nothing was recorded.",
     "deviceFailed": "The device could not do it: {{detail}}"
@@ -321,6 +320,7 @@
     "again": "Record again",
     "stop": "Stop",
     "clock": "Recording {{clock}}",
+    "saving": "Saving the recording…",
     "limit": "Up to {{clock}}",
     "recording": "Voice recording",
     "detail": "{{length}} · {{size}}",

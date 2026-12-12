@@ -132,7 +132,18 @@ export function MicButton({ fieldKey, name, role, maxSeconds = TEXT_DICTATION_SE
  * it when `continue` is given, record again, discard; `again` starts the new recording once the
  * held one is thrown away). Nothing otherwise.
  */
-export function DictationLine({ fieldKey, maxSeconds = TEXT_DICTATION_SECONDS, held }: { fieldKey: string; maxSeconds?: number; held?: { kind: "text" | "voice"; again(): void; continue?: () => void } }) {
+export function DictationLine({
+  fieldKey,
+  maxSeconds = TEXT_DICTATION_SECONDS,
+  held,
+  recordOnly = false,
+}: {
+  fieldKey: string;
+  maxSeconds?: number;
+  held?: { kind: "text" | "voice"; again(): void; continue?: () => void };
+  /** A `VoiceInput` recording without speech recognition (`dictationLine`). */
+  recordOnly?: boolean;
+}) {
   const { theme, t } = useRenderContext();
   const selectable = useSelectableText();
   const { view } = useFieldDictation(fieldKey);
@@ -144,7 +155,7 @@ export function DictationLine({ fieldKey, maxSeconds = TEXT_DICTATION_SECONDS, h
     const timer = setInterval(() => setTick((tick) => tick + 1), 500);
     return () => clearInterval(timer);
   }, [listening]);
-  const line = dictationLine(view, dictation.elapsedMs(fieldKey), maxSeconds, { choicesHere: held !== undefined });
+  const line = dictationLine(view, dictation.elapsedMs(fieldKey), maxSeconds, { choicesHere: held !== undefined, recordOnly });
   if (!line) return null;
   if (view.phase === "held" && held) {
     // What was heard: the words, or that there were none; a recording says it by its transcript

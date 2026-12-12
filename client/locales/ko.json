@@ -311,7 +311,6 @@
     "full_other": "이 항목에는 파일을 최대 {{count}}개까지 넣을 수 있습니다.",
     "empty": "“{{name}}”은(는) 빈 파일입니다.",
     "permission": "권한이 없습니다. 시스템 설정에서 허용한 뒤 다시 시도하세요.",
-    "microphone": "마이크 권한이 없습니다. 시스템 설정에서 허용한 뒤 다시 시도하세요.",
     "unavailable": "이 기기에서는 쓸 수 없습니다.",
     "emptyRecording": "녹음된 내용이 없습니다.",
     "deviceFailed": "기기에서 처리하지 못했습니다: {{detail}}"
@@ -321,6 +320,7 @@
     "again": "다시 녹음",
     "stop": "멈춤",
     "clock": "녹음 중 {{clock}}",
+    "saving": "녹음을 저장하는 중…",
     "limit": "최대 {{clock}}",
     "recording": "음성 녹음",
     "detail": "{{length}} · {{size}}",

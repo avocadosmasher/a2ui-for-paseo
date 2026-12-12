@@ -180,11 +180,6 @@ export function recordingClock(elapsedMs: number, maxSeconds: number): string {
   return `${formatDuration(Math.min(elapsedMs, maxSeconds * 1000))} / ${formatDuration(maxSeconds * 1000)}`;
 }
 
-/** The recording stops by itself at `maxSeconds`. */
-export function recordingDone(elapsedMs: number, maxSeconds: number): boolean {
-  return elapsedMs >= maxSeconds * 1000;
-}
-
 /** The line that names a held recording: its length and size (`0:42 · 330 KB`). */
 export function recordingDetail(ref: AttachmentRef): Message {
   return msg("voice.detail", { length: formatDuration(ref.durationMs ?? 0), size: formatBytes(ref.size) });

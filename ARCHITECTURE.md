@@ -80,7 +80,7 @@ agent ──a2ui_render({messages} | {express})──▶ server/tool/render-tool
 | `client/locales/`, `client/messages.ts`, `client/message.ts` | The translations (`en.json`, `ko.json`), the one module that registers them with Paseo (`defineTranslations`, `useT`), and the `Message` type (key + values) that pure modules return in place of a sentence | shared core |
 | `client/components/` | One file per catalog component + `registry.ts` (a renderer table per catalog; `catalog-dispatch.ts` decides which catalog a component is looked up in); unknown types render `Placeholder.tsx`; `text-field-logic.ts` holds every decision of `TextField` and its large editor as pure functions, `open-choice-logic.ts` those of `OpenChoicePicker`, `question-logic.ts` those of `Question` (what is folded, when an input's label is drawn), `date-range-logic.ts` those of `DateRangeInput` (the two-tap selection, disabled days, its texts); `calendar.tsx` (the field, buttons, month header and day grid both date pickers draw); `check-text.ts` (what a failing check says), `datetime-text.ts` (dates and times of the plugin's own UI) | **B-1** |
 | `client/renderer/` | Row renderers, surface view, `Node` (dispatch, accessibility, error boundary), child lists; `frame-policy.ts` (which components are always framed); `ReviewFrame` (changes and conflicts around any component; `change-mark.ts` decides how a changed value is marked), `ReviewPanel` (acknowledge control, every unresolved conflict, with its choices when its field does not show them, change history) with `NoticeQuote` (the whole text of a removed edit, to copy; its decisions are in `notice-quote.ts`); `FieldEditor` (the large text editor, one per form) | shared core / **B-2** |
-| `client/state/` | `useSurfaceSession` (submit/unlock/acknowledge/resolve calls); `outbox.ts` (unsaved edits per surface, outside React: debounced save, ordered requests, retry, flush); `save-policy.ts` (what a rejection means for the edits); `rpc-message.ts` (the message for a refused request, from its code); `seen.ts` (reporting a form as drawn); `review.ts` reads what needs review from the row; `inline-conflicts.ts` + `useDrawnConflicts.ts` (which conflicts show their choices next to their field, per form); `useFieldEditor.ts` + `editor-memory.ts` (which field the large editor is open on); `other-text-memory.ts` (the text of a deselected free-text row of an `OpenChoicePicker`, kept on the device only); `capacity.ts` (the "almost full" notice); `uploads.ts` (uploads of attachment fields, outside React, the thumbnails this device picked, files recovered for a field after the app was ended, and held file recordings; the registry of the app session in `uploads-instance.ts`); `previews.ts` (thumbnails fetched from the daemon); `dictation.ts` (voice typing on the device, held recordings) | **B-2** |
+| `client/state/` | `useSurfaceSession` (submit/unlock/acknowledge/resolve calls); `outbox.ts` (unsaved edits per surface, outside React: debounced save, ordered requests, retry, flush); `save-policy.ts` (what a rejection means for the edits); `rpc-message.ts` (the message for a refused request, from its code); `seen.ts` (reporting a form as drawn); `review.ts` reads what needs review from the row; `inline-conflicts.ts` + `useDrawnConflicts.ts` (which conflicts show their choices next to their field, per form); `useFieldEditor.ts` + `editor-memory.ts` (which field the large editor is open on); `other-text-memory.ts` (the text of a deselected free-text row of an `OpenChoicePicker`, kept on the device only); `capacity.ts` (the "almost full" notice); `uploads.ts` (uploads of attachment fields, outside React, the thumbnails this device picked, files recovered for a field after the app was ended, and the device's copy of a continuation held for the user; the registry of the app session in `uploads-instance.ts`); `previews.ts` (thumbnails fetched from the daemon); `dictation.ts` (voice typing on the device, held recordings) | **B-2** |
 | `client/media/` | The device side of attachment fields: `types.ts` (picked file, recorder, player, capabilities), `sources.ts` (one API, the platform chosen at run time), `native.ts` (iOS and Android through the app's Expo modules, undocumented, see "AttachmentInput and VoiceInput"; the raw-audio recorder of voice typing through `ExpoTwoWayAudio`, see "Voice typing"), `pending-pick.ts` (a pick the app was ended during: the field written down, the result recovered); the web side is in `client/web.ts` | **B-1** |
 | `client/transform.ts` | Hides the raw tool-call row of the render tool | shared core |
 | `server/surfaces/` | Store (per-agent queue + rebuild), drafts, submit/lock/unlock, timeline sync (`commitRecord`: row first, then memory); `changes.ts` (plans agent updates and user edits with change tracking, as copies), `review.ts` (seen, acknowledge, resolve conflict) | **B-2** |
@@ -1104,19 +1104,23 @@ Photos, Camera and File.
 
 | Platform | Photos / Camera / File | Images downscaled | Voice | Playback |
 | --- | --- | --- | --- | --- |
-| Desktop app (Electron), browsers | `<input type="file">` (`accept` per field; the camera through `capture`, offered only on a touch device), several files at once | canvas, JPEG, 2000 px long side | `getUserMedia` + `MediaRecorder` (WebM/Opus in Chrome and Electron, MP4 in Safari) | HTML audio |
-| Android | `ExponentImagePicker.launchImageLibraryAsync` / `launchCameraAsync` (+ `requestCameraPermissionsAsync`), `ExpoDocumentPicker.getDocumentAsync`, bytes through `new FileSystem.FileSystemFile(uri).base64()`: the calls a probe on the owner's phone made (Paseo 0.19.1, Expo SDK 57); one file per pick | `ExpoImageManipulator` (present; the call itself not verified) | `ExpoAudio.AudioRecorder`, AAC in `.m4a`, 64 kbit/s mono (verified) | `ExpoAudio.AudioPlayer` (not verified) |
-| iOS | the same Expo APIs, not verified | the same, not verified | the same (with `setAudioModeAsync`), not verified | not verified |
+| Desktop app (Electron), browsers | `<input type="file">` (`accept` per field; the camera through `capture`, offered only on a touch device), several files at once | canvas, JPEG, 2000 px long side | `getUserMedia` + Web Audio, 16 kHz PCM (`createWebPcmRecorder`), WAV written by the daemon | HTML audio (the device's own WAV copy) |
+| Android | `ExponentImagePicker.launchImageLibraryAsync` / `launchCameraAsync` (+ `requestCameraPermissionsAsync`), `ExpoDocumentPicker.getDocumentAsync`, bytes through `new FileSystem.FileSystemFile(uri).base64()`: the calls a probe on the owner's phone made (Paseo 0.19.1, Expo SDK 57); one file per pick | `ExpoImageManipulator` (present; the call itself not verified) | `ExpoTwoWayAudio`, 16 kHz PCM (`createNativePcmRecorder`, the composer's engine), WAV written by the daemon | none (no file of the recording on the phone; length and transcript shown) |
+| iOS | the same Expo APIs, not verified | the same, not verified | the same, not verified | none |
 
 The phone path is undocumented: plugin code reaches the app's own Expo modules through
 `globalThis.expo.modules` (`client/media/native.ts`), and any Paseo update may change that.
 Every module and function is feature-detected and every call wrapped; a failure says what went
 wrong in the field. The recorder is a small interface (`VoiceRecorder`: permission, start,
-elapsed, stop, cancel, and `onData` for raw audio); voice typing adds a raw-audio backend of it
-(`PcmRecorder`, see "Voice typing"). A recording interrupted (the app going to the background, the
-`VoiceInput` no longer drawn) stops at once and is held, never put in by itself (see "Held
-recordings" under "Voice typing"); the file recorder and Paseo's composer dictation are not
-otherwise coordinated.
+elapsed, stop, cancel, and `onData` for raw audio) with one backend per platform, the raw-audio
+recorder (`PcmRecorder`, see "Voice typing"): every `VoiceInput` recording is 16 kHz PCM streamed
+to the daemon side, which writes the WAV, with voice typing on or off (see "VoiceInput" under
+"Voice typing"). The file recorders (expo-audio's `.m4a` on a phone, `MediaRecorder`'s WebM in a
+browser) and expo-audio's player are gone: the phone has one microphone engine, which the
+composer's dictation shares, so one recorder that follows its rules is safer than two that do
+not know of each other. A recording interrupted (the app going to the background, the
+`VoiceInput` no longer drawn, the engine taken) stops at once and is held, never put in by itself
+(see "Held recordings" under "Voice typing").
 
 **A pick the app was ended during** (`client/media/pending-pick.ts`, `test/pending-pick.test.ts`).
 On the owner's phone (Samsung, Android 16, Paseo 0.21.1) a photo taken with the camera was not
@@ -1409,10 +1413,11 @@ audio is safe on the daemon, not in the device's memory.
   their fields (`useRestoreHeld`, `restoreHeld`). Plugin memory: a restart of the plugin or the
   daemon loses a held text dictation; a held `VoiceInput` recording stays on disk as an
   unsubmitted file (deleted after 7 days).
-- A file recording (voice typing off or not available) interrupted is uploaded and held by the
-  upload registry (`start(..., { hold: true })`, `heldOf`, `useHeld`, `discardHeld`) with the same
-  three choices; that one is held in the device's memory, so it survives the field being drawn
-  again but not the app being ended (the file stays on the daemon as an unsubmitted upload).
+- A `VoiceInput` recording is held this way with voice typing on or off (it is made through the
+  same controller either way), so a held recording survives the app being ended in both modes. The
+  upload registry's own holding (`start(..., { hold: true })`, `heldOf`, `useHeld`,
+  `discardHeld`, in the device's memory) is left for one case only: the device's copy of a
+  continuation the daemon side could not store (see "Continue recording").
 - Stopping with the button or at `maxSeconds` is not an interruption: the words go in as before.
 
 **Continue recording** ("이어서 녹음"; `test/continue-recording.test.ts`). A held recording (text or
@@ -1453,22 +1458,38 @@ more is recorded after it, and the result is one recording and one text.
   A failure on the way to holding a `VoiceInput` recording keeps it the way any failure does (the
   device's copy is uploaded into the field, `salvaged`).
 
-**VoiceInput.** With voice typing available, a recording is made by the raw-audio recorder through
-the same controller (`target: voice`). The daemon side keeps the chunks it forwards and, at the
-end, saves them as one WAV file (`pcmToWav`, 32 KB per second, 600 s at most is 19.2 MB, under the
-25 MB a recording may have) with the transcript in its `meta.json`; the reference it hands back
-goes into the field like a finished upload (`uploads.adopt`). WAV rather than the `.m4a` of the
-file recorder: the phone has one microphone engine, and a second recorder (expo-audio) cannot
-take the microphone while `ExpoTwoWayAudio` streams; the WAV is the exact audio the recognizer
-heard, and nothing is uploaded twice (the audio already went to the daemon while it was
-recorded). If recognition fails midway, the recording is still saved, without words, and the
-field says so (`no_transcript`). The recording is never lost to the daemon side failing: the
+**VoiceInput.** Every recording is made by the raw-audio recorder through the same controller
+(`target: voice`), with voice typing on or off. The daemon side keeps the chunks it receives and,
+at the end, saves them as one WAV file (`pcmToWav`, 16 kHz mono 16-bit, 32 KB per second, about
+1.9 MB a minute; 600 s at most is 19.2 MB, under the 25 MB a recording may have) with the
+transcript in its `meta.json`; the reference it hands back goes into the field like a finished
+upload (`uploads.adopt`).
+
+- Voice typing off or not available here: the device asks for no words (`transcribe: false`), and
+  the daemon side opens no dictation on Paseo (no connection to it, no transcript, no note); a
+  device that asks for words while the setting is off gets the same. The field says "Recording
+  0:04 / 2:00" and "Saving the recording…" (`recordOnly`), not "Listening".
+- Voice typing on, but Paseo's dictation cannot start (its model missing, the daemon
+  unreachable): the recording goes on without words; the start's answer says why at once (the
+  field's notice) and the end says it again (`no_transcript`). Before, the field fell back to the
+  `.m4a` file recorder.
+- Why one recorder (the owner's choice): the phone has one microphone engine, and a second
+  recorder (expo-audio) cannot take the microphone while `ExpoTwoWayAudio` streams; one recorder
+  means "Continue recording" works in both modes (only a WAV of this format can be appended to on
+  the daemon), a held recording lives on the daemon in both modes, and nothing is uploaded twice
+  (the audio already went to the daemon while it was recorded). What it costs: about 1.9 MB a
+  minute instead of about 0.5 MB (`.m4a` at 64 kbit/s), sent while recording; a phone keeps no file
+  of its recording to play (it shows the length and the transcript; the desktop plays its own WAV
+  copy); a recording needs the plugin's server to answer while it is recorded (with voice typing
+  off it used to be uploaded at the end).
+
+If recognition fails midway, the recording is still saved, without words, and the field says so
+(`no_transcript`). The recording is never lost to the daemon side failing: the
 device keeps its own copy (`keepAudio`), and when the daemon side cannot deliver the stored
 recording (a chunk or the finish refused, the dictation failed or was lost there), or the user
 presses "Keep it without the words" while the words are recognized, that copy is uploaded through
-`attachment.*` like a file recording, without its words, and the field says why (`salvaged`). If voice typing cannot start, the field says why and records
-the `.m4a` file as before. The browser keeps its own copy to play it here; a phone shows the
-length and the transcript.
+`attachment.*` like a file, without its words, and the field says why (`salvaged`). The browser
+keeps its own copy to play it here; a phone shows the length and the transcript.
 
 The answer quotes the transcript under the recording, from the daemon's own `meta.json`, never
 from the reference the device wrote (`voiceAnswer` in `shared/action/summary.ts`;

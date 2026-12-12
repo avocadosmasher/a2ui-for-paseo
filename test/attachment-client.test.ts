@@ -9,7 +9,6 @@ import {
   fieldButtons,
   mediaErrorMessage,
   recordingClock,
-  recordingDone,
   refusalMessage,
   removedRefs,
   roomLeft,
@@ -119,11 +118,11 @@ describe("the recorder's states", () => {
     expect(voicePhase({ recording: false, asking: false, upload: null, value: null })).toBe("idle");
   });
 
-  it("a clock up to maxSeconds, and the stop there", () => {
+  // The stop at maxSeconds is the controller's now (one recorder for every recording; the clock
+  // counts a recording continued as a whole): `test/continue-recording.test.ts`.
+  it("a clock up to maxSeconds", () => {
     expect(recordingClock(42_400, 120)).toBe("0:42 / 2:00");
     expect(recordingClock(500_000, 120)).toBe("2:00 / 2:00");
-    expect(recordingDone(119_999, 120)).toBe(false);
-    expect(recordingDone(120_000, 120)).toBe(true);
   });
 });
 

@@ -23,9 +23,9 @@ export interface RecordedAudio extends PickedFile {
 }
 
 /**
- * A microphone recorder. The file backends (`createRecorder`: WebM or MP4 in a browser, `.m4a` on
- * a phone) never call `onData`; the raw-audio backends of voice typing (`PcmRecorder` below)
- * deliver PCM through it while recording and may still hand a WAV file to `stop`.
+ * A microphone recorder. The only backends are the raw-audio ones (`PcmRecorder` below: the
+ * phone's `ExpoTwoWayAudio`, the desktop's Web Audio), for voice typing and for every `VoiceInput`
+ * recording; the file recorders (`.m4a` through expo-audio, WebM through `MediaRecorder`) are gone.
  *
  * `permission` may already open the microphone (a browser's `getUserMedia`), so whoever asked
  * must end with `stop` or `cancel`, also when it never calls `start`. `cancel` is safe before
@@ -41,7 +41,7 @@ export interface VoiceRecorder {
   stop(): Promise<RecordedAudio>;
   /** Stops and throws the recording away. */
   cancel(): Promise<void>;
-  /** Raw audio while recording (unused by the file backends); returns the unsubscribe function. */
+  /** Raw audio while recording; returns the unsubscribe function. */
   onData?(listener: (chunk: Uint8Array) => void): () => void;
 }
 

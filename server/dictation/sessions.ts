@@ -8,7 +8,10 @@
  * Text fields: the chunks go to the recognizer and are not kept. A `VoiceInput` recording: the
  * chunks are also kept in memory and, at the end, saved as one WAV file with the transcript in
  * the attachment store (`./recordings.ts`); if the recognizer fails, the recording is still
- * saved, without words, and the snapshot says why (`no_transcript`).
+ * saved, without words, and the snapshot says why (`no_transcript`). A recording that asks for
+ * no words (`transcribe: false`: voice typing is off on the device), or that is made while the
+ * setting is off, opens no recognizer at all: the same chunks, the same WAV, no transcript. One
+ * whose recognizer cannot start goes on without words, and the start's answer says why.
  *
  * Limits: a dictation that hears nothing from its device for `idleMs` is stopped (the device
  * went away); a result is kept for `retainMs` for a device that subscribes again; audio beyond
@@ -165,7 +168,9 @@ export class DictationSessions {
   }
 
   async start(id: string, target: DictationTarget, sink?: RecordingSink, continueFrom?: ContinueFrom): Promise<SessionResult> {
-    if (!this.enabled()) return { ok: false, reason: "disabled" };
+    // A recording is made also without speech recognition; typing into a field needs it.
+    const transcribe = this.enabled() && (target.kind === "text" || target.transcribe !== false);
+    if (target.kind === "text" && !transcribe) return { ok: false, reason: "disabled" };
     if (this.sessions.has(id)) return { ok: false, reason: "busy", detail: "This dictation id is in use." };
     const full = this.full(target);
     if (full) return { ok: false, reason: "busy", detail: full };
@@ -229,20 +234,30 @@ export class DictationSessions {
       listeners: new Set(),
     };
     this.sessions.set(id, session);
+    // Without speech recognition: no recognizer is opened; the recording is the chunks.
+    if (!transcribe) return { ok: true };
+    let stream: DictationStream;
     try {
-      session.stream = await this.engine.open(id, {
+      stream = await this.engine.open(id, {
         partial: (text) => this.heard(session, text),
         error: (problem) => this.recognizerFailed(session, problem),
       });
     } catch (error) {
+      const problem = problemOf(error, "unavailable");
+      if (target.kind === "voice" && this.sessions.get(id) === session) {
+        // A recording goes on without words; the device is told why now, and the end says it too.
+        session.failure = { reason: problem.reason, detail: problem.detail ?? problem.reason };
+        return { ok: true, reason: problem.reason, ...(problem.detail ? { detail: problem.detail } : {}) };
+      }
       this.sessions.delete(id);
-      return refused(refusal(problemOf(error, "unavailable")));
+      return refused(refusal(problem));
     }
     if (this.sessions.get(id) !== session) {
       // Cancelled while it started.
-      session.stream.cancel();
+      stream.cancel();
       return { ok: false, reason: "no_session" };
     }
+    session.stream = stream;
     return { ok: true };
   }
 

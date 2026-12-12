@@ -5,11 +5,11 @@
  * (`../web.ts`).
  */
 import { AppState, Platform } from "react-native";
-import { createWebPcmRecorder, createWebPlayer, createWebRecorder, downscaleWebImage, pickWebFiles, releaseWebPreview, webCapabilities, webPcmCapable } from "../web";
-import { clearIntent, createNativePcmRecorder, createNativePlayer, createNativeRecorder, nativeCapabilities, nativePcmCapable, pickNativeDocument, pickNativeImage, readPickIntent, recoverNativePick, type PickPlace } from "./native";
+import { createWebPcmRecorder, createWebPlayer, downscaleWebImage, pickWebFiles, releaseWebPreview, webCapabilities, webPcmCapable } from "../web";
+import { clearIntent, createNativePcmRecorder, nativeCapabilities, nativePcmCapable, pickNativeDocument, pickNativeImage, readPickIntent, recoverNativePick, type PickPlace } from "./native";
 import { shouldRecover, type PickIntent } from "./pending-pick";
 import { diag } from "../diag/camera-diag"; // DIAG
-import type { AudioPlayback, MediaCapabilities, PcmRecorder, PickedFile, VoiceRecorder } from "./types";
+import type { AudioPlayback, MediaCapabilities, PcmRecorder, PickedFile } from "./types";
 
 export type PickSource = "gallery" | "camera" | "files";
 
@@ -107,10 +107,6 @@ export function pickRecovered(intent: PickIntent): void {
   void clearIntent(intent.id);
 }
 
-export function createRecorder(): VoiceRecorder | null {
-  return Platform.OS === "web" ? createWebRecorder() : createNativeRecorder();
-}
-
 /** Whether this device can record raw audio for voice typing. */
 export function pcmCapable(): boolean {
   return Platform.OS === "web" ? webPcmCapable() : nativePcmCapable();
@@ -129,6 +125,7 @@ export function releasePreview(uri: string): void {
   if (Platform.OS === "web") releaseWebPreview(uri);
 }
 
+/** Plays a recording made here: the desktop app and browsers (an object URL); a phone keeps no file of its recordings. */
 export function createPlayer(uri: string): AudioPlayback | null {
-  return Platform.OS === "web" ? createWebPlayer(uri) : createNativePlayer(uri);
+  return Platform.OS === "web" ? createWebPlayer(uri) : null;
 }

@@ -10,7 +10,8 @@
  * `requestCameraPermissionsAsync`, `ExpoDocumentPicker.getDocumentAsync`, `ExpoAudio`'s
  * `AudioRecorder` and `requestRecordingPermissionsAsync`, and
  * `new FileSystem.FileSystemFile(uri).base64()`. `ExpoImageManipulator` was present but not
- * called; `ExpoAudio.AudioPlayer` was not tried. `ExponentImagePicker.getPendingResultAsync`
+ * called. (`ExpoAudio`'s recorder and player are no longer used: a `VoiceInput` records with
+ * `ExpoTwoWayAudio`, below.) `ExponentImagePicker.getPendingResultAsync`
  * was listed on the device but not called; it and the file system calls of a lost pick
  * (`FileSystemFile.write` / `text` / `delete`, `FileSystemDirectory.listAsRecords`, the
  * `documentDirectory` and `cacheDirectory` constants) are written to expo-file-system 57.0.7 and
@@ -19,16 +20,17 @@
  * is looked up at run time; a control whose module is missing is not drawn (the field says
  * where else to attach), and every call is wrapped.
  *
- * Paseo's own composer records with a different engine (`ExpoTwoWayAudio`, raw PCM for its
- * dictation). The file recorder here does not touch it; voice typing does, through
- * `createNativePcmRecorder` at the end of this file, with the care described there.
+ * Recording: Paseo's own composer records with `ExpoTwoWayAudio` (raw PCM for its dictation);
+ * voice typing and every `VoiceInput` recording use the same engine, through
+ * `createNativePcmRecorder` at the end of this file, with the care described there (a second
+ * recorder, expo-audio, cannot take the microphone while that engine streams).
  */
 import { Image, Platform, TurboModuleRegistry } from "react-native";
 import { IMAGE_MAX_SIDE, base64ToBytes, mimeOfName, scaledSize } from "../../shared/attachments";
 import { PCM_BYTES_PER_SECOND, pcmToWav } from "../../shared/pcm";
 import { assetOfPendingResult, decodeIntent, encodeIntent, leftoverCapture, type CacheEntry, type PickIntent, type RecoveredAsset } from "./pending-pick";
 import { diag, diagPickEnd, diagPickLaunch } from "../diag/camera-diag"; // DIAG
-import { MediaError, type AudioPlayback, type MediaCapabilities, type PcmRecorder, type PickedFile, type RecordedAudio, type VoiceRecorder } from "./types";
+import { MediaError, type MediaCapabilities, type PcmRecorder, type PickedFile, type RecordedAudio } from "./types";
 
 /** A native module or one of its objects: untyped by nature. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -56,7 +58,6 @@ const hasFunction = (target: Native, name: string): boolean => attempt(() => typ
 
 const imagePicker = () => expoModule(["ExponentImagePicker", "ExpoImagePicker"]);
 const documentPicker = () => expoModule(["ExpoDocumentPicker"]);
-const audioModule = () => expoModule(["ExpoAudio"]);
 const fileSystem = () => expoModule(["FileSystem"]);
 const legacyFileSystem = () => expoModule(["ExponentFileSystem"]);
 const imageManipulator = () => expoModule(["ExpoImageManipulator"]);
@@ -69,13 +70,13 @@ export function nativeCapabilities(): MediaCapabilities {
   if (Platform.OS !== "ios" && Platform.OS !== "android") return { gallery: false, camera: false, files: false, record: false, play: false };
   const read = canReadFiles();
   const picker = imagePicker();
-  const audio = audioModule();
   return {
     gallery: read && hasFunction(picker, "launchImageLibraryAsync"),
     camera: read && hasFunction(picker, "launchCameraAsync") && hasFunction(picker, "requestCameraPermissionsAsync"),
     files: read && hasFunction(documentPicker(), "getDocumentAsync"),
-    record: read && hasFunction(audio, "AudioRecorder") && hasFunction(audio, "requestRecordingPermissionsAsync"),
-    play: hasFunction(audio, "AudioPlayer"),
+    // A recording is the raw-audio recorder's (`nativePcmCapable`); one made here has no file to play.
+    record: nativePcmCapable(),
+    play: false,
   };
 }
 
@@ -404,115 +405,11 @@ export async function pickNativeDocument(imagesOnly: boolean): Promise<PickedFil
   return loadedFile(asset.uri, name, mimeType, { preview: mimeType.startsWith("image/") });
 }
 
-/**
- * expo-audio's high-quality preset, mono, flattened for this platform as its
- * `createRecordingOptions` does (the native constructor takes the flat shape): AAC in an
- * MPEG-4 container (`.m4a`).
- */
-function recordingOptions(): Record<string, unknown> {
-  const common = { extension: ".m4a", sampleRate: 44100, numberOfChannels: 1, bitRate: 64000, isMeteringEnabled: false };
-  if (Platform.OS === "ios") return { ...common, outputFormat: "aac ", audioQuality: 0x7f, linearPCMBitDepth: 16, linearPCMIsBigEndian: false, linearPCMIsFloat: false };
-  return { ...common, outputFormat: "mpeg4", audioEncoder: "aac" };
-}
-
-/** The microphone through expo-audio's `AudioRecorder` (verified on Android), as an `.m4a` file. */
-export function createNativeRecorder(): VoiceRecorder | null {
-  const audio = audioModule();
-  if (!hasFunction(audio, "AudioRecorder") || !hasFunction(audio, "requestRecordingPermissionsAsync")) return null;
-  let recorder: Native = null;
-  let startedAt = 0;
-  let modeChanged = false;
-
-  const restoreMode = async () => {
-    if (!modeChanged) return;
-    modeChanged = false;
-    try {
-      await audio.setAudioModeAsync({ allowsRecording: false });
-    } catch {
-      // Nothing to restore.
-    }
-  };
-  const release = async () => {
-    const current = recorder;
-    recorder = null;
-    if (!current) return;
-    try {
-      if (current.isRecording) await current.stop();
-    } catch {
-      // Already stopped.
-    }
-    if (hasFunction(current, "release")) attempt(() => current.release());
-    await restoreMode();
-  };
-
-  return {
-    async permission() {
-      const answer = await audio.requestRecordingPermissionsAsync();
-      return answer?.granted === true;
-    },
-    async start() {
-      await release();
-      if (Platform.OS === "ios" && hasFunction(audio, "setAudioModeAsync")) {
-        await audio.setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
-        modeChanged = true;
-      }
-      recorder = new audio.AudioRecorder(recordingOptions());
-      // No options here: Paseo's expo-audio JS patches this method to flatten them.
-      await recorder.prepareToRecordAsync();
-      recorder.record();
-      startedAt = Date.now();
-    },
-    elapsedMs() {
-      return recorder ? Date.now() - startedAt : 0;
-    },
-    async stop() {
-      const current = recorder;
-      if (!current) throw new MediaError("failed", "Nothing is being recorded.");
-      const status = attempt(() => current.getStatus());
-      const wallClock = Date.now() - startedAt;
-      await current.stop();
-      const uri: unknown = current.uri;
-      const durationMs = typeof status?.durationMillis === "number" && status.durationMillis > 0 ? status.durationMillis : wallClock;
-      recorder = null;
-      if (hasFunction(current, "release")) attempt(() => current.release());
-      await restoreMode();
-      if (typeof uri !== "string" || uri === "") throw new MediaError("failed", "The recording was not saved.");
-      const file = await loadedFile(uri, `voice-${stamp()}.m4a`, "audio/mp4");
-      return { ...file, durationMs: Math.round(durationMs) };
-    },
-    async cancel() {
-      await release();
-    },
-  };
-}
-
 /** `2026-12-11-1530`, from the device clock, for a recording's name. */
 function stamp(): string {
   const now = new Date();
   const two = (value: number) => String(value).padStart(2, "0");
   return `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}-${two(now.getHours())}${two(now.getMinutes())}${two(now.getSeconds())}`;
-}
-
-/** Plays a local recording through expo-audio's `AudioPlayer` (not verified on a device); null when it cannot. */
-export function createNativePlayer(uri: string): AudioPlayback | null {
-  const audio = audioModule();
-  if (!hasFunction(audio, "AudioPlayer")) return null;
-  const player: Native = attempt(() => new audio.AudioPlayer({ uri }, 500, false));
-  if (!player) return null;
-  return {
-    play() {
-      attempt(() => {
-        if (hasFunction(player, "seekTo") && player.currentTime > 0 && player.currentTime >= player.duration - 0.05) void player.seekTo(0);
-        player.play();
-      });
-    },
-    pause() {
-      attempt(() => player.pause());
-    },
-    release() {
-      attempt(() => (hasFunction(player, "remove") ? player.remove() : player.release?.()));
-    },
-  };
 }
 
 export type { RecordedAudio };

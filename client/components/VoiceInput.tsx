@@ -1,40 +1,41 @@
 /** The mix-in catalog's `VoiceInput`: a spoken answer the user records.
  *
- * Record, stop (or it stops by itself at `maxSeconds`), and the recording is uploaded like an
- * attachment (`../state/uploads.ts`); its reference is then written to the bound path with
- * `setValue`, one edit of one path. Recording again replaces it once the new one is stored;
- * removing it writes null. A recording made on this device can be played here; other devices
- * show its length and size (the audio lives on the daemon).
+ * Record, stop (or it stops by itself at `maxSeconds`), and the recording goes into the field: its
+ * reference is written to the bound path with `setValue`, one edit of one path. Recording again
+ * replaces it once the new one is stored; removing it writes null. A recording made in the desktop
+ * app or a browser can be played here; other devices show its length and size (the audio lives on
+ * the daemon).
  *
- * The recorder is the small interface of `../media/types.ts` (`VoiceRecorder`). A recording
- * interrupted (the app going to the background, the field no longer drawn) stops at once and is
- * held, not put in: Paseo's own dictation uses the microphone with another engine, and two
- * recorders must not hold it at once. A held recording waits on the daemon (with voice typing,
- * in its dictation; else uploaded and held by `../state/uploads.ts`) until the user uses it,
- * records again or discards it.
+ * One recorder on every platform: the raw-audio recorder (`PcmRecorder`: the phone's
+ * `ExpoTwoWayAudio`, the desktop's Web Audio) through the voice typing controller
+ * (`../state/dictation.ts`). The 16 kHz PCM streams to the plugin's server while it is recorded,
+ * and the daemon side writes it as a WAV file (no upload afterwards); the reference it hands back
+ * goes into the field like a finished upload. With voice typing on and available
+ * (`../state/voice-typing.ts`) the same audio also goes to Paseo's speech recognition and the
+ * reference carries its `transcript`; with it off, the recording is made the same way without
+ * words (`transcribe: false`: the daemon side starts no dictation). When Paseo's dictation cannot
+ * start, the recording goes on without words and the field says why. When the daemon side fails
+ * on the way (a chunk or the finish refused, it could not store it), or the user stops waiting for
+ * the words, the device's own copy of the recording is uploaded through `attachment.*` (`keep`),
+ * without its words.
  *
- * With voice typing on (`../state/voice-typing.ts`), the recording is made by the raw-audio
- * recorder (`PcmRecorder`) through the voice typing controller instead: the audio streams to
- * Paseo's speech recognition while it is recorded, and the daemon side saves it as a WAV file
- * with its transcript (no upload afterwards); the reference it hands back carries `transcript`
- * and goes into the field like a finished upload. When voice typing cannot start (Paseo's
- * dictation off, its model missing, the daemon unreachable), the field says why and records the
- * file as before, without a transcript. When it fails on the way (a chunk or the finish refused,
- * the daemon side could not store it), or the user stops waiting for the words, the device's own
- * copy of the recording is uploaded like a file recording (`keep`), without its words.
+ * A recording interrupted (the app going to the background, the field no longer drawn, the phone's
+ * audio engine taken) stops at once and is held on the daemon, in both modes, until the user uses
+ * it, continues it, records again or discards it; a device that started again shows it again.
  *
- * "Continue recording" (a recording made with voice typing, a WAV with room left in `maxSeconds`;
- * also on a held one): more is recorded after it, and the daemon side makes one recording of both
- * parts with one transcript; the combined reference replaces the field's like any new recording
- * (the old file is let go of once it is written). The device's copy of a continuation is only the
- * new part, so if the daemon side cannot store it, that copy is held for the user's choice, never
- * put in the field over the recording it continued. */
+ * "Continue recording" (a WAV with room left in `maxSeconds`; also on a held one): more is
+ * recorded after it, and the daemon side makes one recording of both parts with one transcript;
+ * the combined reference replaces the field's like any new recording (the old file is let go of
+ * once it is written). The device's copy of a continuation is only the new part, so if the daemon
+ * side cannot store it, that copy is held for the user's choice (`../state/uploads.ts`), never put
+ * in the field over the recording it continued. */
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { AppState, Text, View } from "react-native";
-import { attachmentJson, formatDuration, readAttachmentRef, voiceRefusal, voiceSeconds } from "../../shared/attachments";
+import { Text, View } from "react-native";
+import { attachmentJson, formatDuration, readAttachmentRef, voiceSeconds } from "../../shared/attachments";
+import { continuableRecording, type DictationTarget } from "../../shared/dictation";
 import { evaluateSafe, evaluateString } from "../../shared/eval/evaluate";
-import { createPlayer, createRecorder, mediaCapabilities, releasePreview } from "../media/sources";
-import type { AudioPlayback, RecordedAudio, VoiceRecorder } from "../media/types";
+import { createPlayer, mediaCapabilities } from "../media/sources";
+import type { AudioPlayback, RecordedAudio } from "../media/types";
 import { msg, say, type Message } from "../message";
 import { dictation } from "../state/dictation-instance";
 import { useRenderContext, useSelectableText } from "../renderer/context";
@@ -42,12 +43,10 @@ import { FONT_BODY, FONT_CAPTION, FONT_SMALL, leafMargin } from "../renderer/sty
 import type { UploadTarget } from "../state/uploads";
 import { subscribeUploads, uploads, uploadsVersion } from "../state/uploads-instance";
 import { ActionButton, Detail, ProgressBar, SquareButton, Thumbnail } from "./attachment-parts";
-import { mediaErrorMessage, recordingClock, recordingDetail, recordingDone, refusalMessage, voicePhase } from "./attachment-logic";
+import { recordingDetail, voicePhase } from "./attachment-logic";
 import { DictationLine, DictationListener, HeldChoiceRow, useFieldDictation } from "./DictationButton";
 import { problemMessage, transcriptLine } from "./dictation-logic";
-import { continuableRecording, type DictationTarget } from "../../shared/dictation";
 import { boundPath, CheckMessages, useFailingChecks, useInputName, useShownLabel } from "./shared";
-import { formatDuration as clockOf } from "../../shared/attachments";
 import type { ComponentProps } from "./types";
 
 export function VoiceInputComponent({ def, scope, a11y }: ComponentProps) {
@@ -66,12 +65,8 @@ export function VoiceInputComponent({ def, scope, a11y }: ComponentProps) {
   const pending = uploads.uploadsOf(fieldKey);
   const upload = pending[pending.length - 1] ?? null;
   const caps = useMemo(mediaCapabilities, []);
-  const [asking, setAsking] = useState(false);
-  const [recording, setRecording] = useState(false);
-  const [elapsed, setElapsed] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [notice, setNotice] = useState<Message | null>(null);
-  const recorder = useRef<VoiceRecorder | null>(null);
   const player = useRef<{ uri: string; playback: AudioPlayback } | null>(null);
   const latest = useRef(value);
   latest.current = value;
@@ -79,67 +74,23 @@ export function VoiceInputComponent({ def, scope, a11y }: ComponentProps) {
   const target: UploadTarget | null = uploadTransport && path ? { transport: uploadTransport, agentId, surfaceId, componentId: def.id, fieldKey } : null;
   const targetRef = useRef(target);
   targetRef.current = target;
-  const disabled = locked || target === null;
-  // A recording made with voice typing: its state lives in the controller, by this field's key.
+  const disabled = locked || target === null || !voiceTyping;
+  // The recording's state lives in the controller, by this field's key.
   const spoken = useFieldDictation(fieldKey);
-  const spokenListening = spoken.view.phase === "listening";
-  const spokenBusy = spoken.view.phase === "starting" || spoken.view.phase === "stopping" || spoken.view.phase === "transcribing";
+  const listening = spoken.view.phase === "listening";
+  const busy = spoken.view.phase === "starting" || spoken.view.phase === "stopping" || spoken.view.phase === "transcribing" || spoken.view.phase === "holding";
+  // Words come with it: voice typing is available, and Paseo's dictation started.
+  const words = voiceTyping?.available === true && spoken.view.note === undefined;
   const fieldKeyRef = useRef(fieldKey);
   fieldKeyRef.current = fieldKey;
-  // Whether the field is still drawn after an await (a recorder it started may not be left running).
   const mounted = useRef(true);
 
-  /**
-   * Stops the recording and uploads it; works also after the field unmounted (the upload lives
-   * outside React). `hold`: it was interrupted, so once stored it is held for the user's choice.
-   */
-  const finish = async (mounted: boolean, hold = false) => {
-    const current = recorder.current;
-    const destination = targetRef.current;
-    recorder.current = null;
-    if (mounted) setRecording(false);
-    if (!current) return;
-    try {
-      const audio = await current.stop();
-      const refused = voiceRefusal(audio);
-      if (refused) {
-        if (audio.previewUri) releasePreview(audio.previewUri);
-        if (mounted) setNotice(refusalMessage(refused, audio.name));
-        return;
-      }
-      if (destination) void uploads.start(destination, audio, "audio", audio.durationMs, { hold });
-    } catch (error) {
-      if (mounted) setNotice(mediaErrorMessage(error));
-    }
-  };
-
-  // The clock, and the stop at maxSeconds.
-  useEffect(() => {
-    if (!recording) return undefined;
-    const timer = setInterval(() => {
-      const ms = recorder.current?.elapsedMs() ?? 0;
-      setElapsed(ms);
-      if (recordingDone(ms, maxSeconds)) void finish(true);
-    }, 250);
-    return () => clearInterval(timer);
-  }, [recording, maxSeconds]);
-
-  // The app going to the background interrupts the recording: it is held (voice typing holds its
-  // own through the controller).
-  useEffect(() => {
-    const subscription = AppState.addEventListener("change", (state) => {
-      if (state !== "active" && recorder.current) void finish(true, true);
-    });
-    return () => subscription.remove();
-  }, []);
-
-  // Unmounted while recording (the row scrolled away, the form went): the recording is held; a
-  // voice typing recording still starting is cancelled (nothing was recorded yet).
+  // No longer drawn while recording (the row scrolled away, the form went): the recording is held;
+  // one still starting is cancelled (nothing was recorded yet).
   useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
-      if (recorder.current) void finish(false, true);
       void dictation.interrupt(fieldKeyRef.current, "voice");
       player.current?.playback.release();
       player.current = null;
@@ -158,11 +109,25 @@ export function VoiceInputComponent({ def, scope, a11y }: ComponentProps) {
     setValue(path, attachmentJson(next));
   });
 
-  const voiceTarget: DictationTarget = { kind: "voice", agentId, surfaceId, componentId: def.id, maxSeconds, ...(path ? { place: { agentId, surfaceId, path } } : {}) };
+  const voiceTarget: DictationTarget = {
+    kind: "voice",
+    agentId,
+    surfaceId,
+    componentId: def.id,
+    maxSeconds,
+    // Without voice typing: the same recording, without speech recognition.
+    transcribe: voiceTyping?.available === true,
+    ...(path ? { place: { agentId, surfaceId, path } } : {}),
+  };
+
+  /** The recording goes on without words (Paseo's dictation could not start): the field says why. */
+  const sayNoWords = (view: { phase: string; note?: Parameters<typeof problemMessage>[0] }) => {
+    if (mounted.current && view.phase === "listening" && view.note && voiceTyping?.available) setNotice(msg("voiceTyping.voiceFallback", { reason: say(t, problemMessage(view.note)) }));
+  };
 
   /**
-   * "Continue recording": the recording the field holds (`append`), or the held one. The device's
-   * copy of the new part, if the daemon side cannot store the whole, is held, not put in.
+   * "Continue recording": the recording the field holds (`append`), or the held one (null). The
+   * device's copy of the new part, if the daemon side cannot store the whole, is held, not put in.
    */
   const continueRecording = (append: typeof ref) => {
     const destination = targetRef.current;
@@ -175,62 +140,23 @@ export function VoiceInputComponent({ def, scope, a11y }: ComponentProps) {
       maxSeconds,
       keep: (audio: RecordedAudio) => void uploads.start(destination, audio, "audio", audio.durationMs, { hold: true }),
     };
-    if (append) void dictation.start({ ...input, key: fieldKey, append });
-    else void dictation.continueHeld(fieldKey, input);
+    void (append ? dictation.start({ ...input, key: fieldKey, append }) : dictation.continueHeld(fieldKey, input)).then(sayNoWords);
   };
 
   const record = async () => {
     setNotice(null);
     const destination = targetRef.current;
-    if (voiceTyping?.available && destination) {
-      const view = await dictation.start({
-        key: fieldKey,
-        role: "voice",
-        target: voiceTarget,
-        transport: voiceTyping.transport,
-        maxSeconds,
-        // The daemon side could not store it: the device's copy goes as an upload (outside React).
-        keep: (audio) => void uploads.start(destination, audio, "audio", audio.durationMs),
-      });
-      if (view.phase !== "failed" || !view.problem || !mounted.current) return;
-      // The microphone itself failed: the file recorder would fail the same way (the line says why).
-      if (view.problem.reason === "microphone" || view.problem.reason === "busy" || view.problem.reason === "no_microphone") return;
-      // The reason goes into the notice; the line under the field is not drawn twice.
-      dictation.forget(fieldKey);
-      setNotice(msg("voiceTyping.voiceFallback", { reason: say(t, problemMessage(view.problem)) }));
-    }
-    const created = createRecorder();
-    if (!created) {
-      setNotice(msg("attach.unavailable"));
-      return;
-    }
-    setAsking(true);
-    try {
-      // A refused permission may still have opened the microphone: cancel lets go of it.
-      if (!(await created.permission())) {
-        await created.cancel().catch(() => undefined);
-        if (mounted.current) setNotice(msg("attach.microphone"));
-        return;
-      }
-      // Removed from the screen meanwhile: nothing was recorded; let go of the microphone.
-      if (!mounted.current) {
-        await created.cancel().catch(() => undefined);
-        return;
-      }
-      await created.start();
-      if (!mounted.current) {
-        await created.cancel().catch(() => undefined);
-        return;
-      }
-      recorder.current = created;
-      setElapsed(0);
-      setRecording(true);
-    } catch (error) {
-      await created.cancel().catch(() => undefined);
-      if (mounted.current) setNotice(mediaErrorMessage(error));
-    } finally {
-      if (mounted.current) setAsking(false);
-    }
+    if (!voiceTyping || !destination) return;
+    const view = await dictation.start({
+      key: fieldKey,
+      role: "voice",
+      target: voiceTarget,
+      transport: voiceTyping.transport,
+      maxSeconds,
+      // The daemon side could not store it: the device's copy goes as an upload (outside React).
+      keep: (audio) => void uploads.start(destination, audio, "audio", audio.durationMs),
+    });
+    sayNoWords(view);
   };
 
   const localUri = ref ? (uploads.previewOf(ref.id) ?? null) : null;
@@ -258,8 +184,8 @@ export function VoiceInputComponent({ def, scope, a11y }: ComponentProps) {
     setTimeout(() => setPlaying(false), Math.max(1000, ref.durationMs ?? 0));
   };
 
-  const phase = voicePhase({ recording: recording || spokenListening, asking: asking || spokenBusy, upload, value });
-  // A recording held (interrupted): with voice typing in its dictation, else stored and held here.
+  const phase = voicePhase({ recording: listening, asking: busy, upload, value });
+  // A recording held (interrupted) on the daemon side, or the device's copy of a continuation held here.
   const heldFile = uploads.heldOf(fieldKey);
   const held = spoken.view.phase === "held" || heldFile !== null;
   const showErrors = showAllErrors || (path !== null && touchedPaths.has(path));
@@ -286,7 +212,8 @@ export function VoiceInputComponent({ def, scope, a11y }: ComponentProps) {
           <SquareButton
             icon="X"
             label={t("voice.remove")}
-            disabled={disabled || recording}
+            // Not while it is continued: the combined recording would put it back.
+            disabled={disabled || listening || dictation.continuing(fieldKey)}
             theme={theme}
             onPress={() => {
               if (!path || !target) return;
@@ -308,28 +235,21 @@ export function VoiceInputComponent({ def, scope, a11y }: ComponentProps) {
           <SquareButton icon="X" label={t("attach.stop", { name: upload.name })} onPress={() => uploads.cancel(fieldKey, upload.localId)} theme={theme} />
         </View>
       ) : null}
-      {locked ? null : !caps.record ? (
+      {locked ? null : !caps.record || !voiceTyping ? (
         <Text selectable={selectable} style={muted}>
           {t("voice.noneHere")}
         </Text>
-      ) : phase === "recording" && spokenListening ? (
-        // Voice typing: the line under the button has the clock and what was heard so far.
+      ) : phase === "recording" ? (
+        // The line under the button has the clock (and what was heard so far, with words).
         <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 12 }}>
           <ActionButton icon="Square" label={t("voice.stop")} onPress={() => void dictation.stop(fieldKey)} theme={theme} primary />
         </View>
-      ) : phase === "recording" ? (
-        <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 12 }}>
-          <ActionButton icon="Square" label={t("voice.stop")} onPress={() => void finish(true)} theme={theme} primary />
-          <Text selectable={selectable} accessibilityLiveRegion="polite" style={{ color: theme.colors.statusDanger, fontSize: FONT_BODY, fontVariant: ["tabular-nums"] }}>
-            {t("voice.clock", { clock: recordingClock(elapsed, maxSeconds) })}
-          </Text>
-        </View>
       ) : held ? (
-        // The choices are on the line below (voice typing) or here (a file recording).
+        // The choices are on the line below (held on the daemon side) or here (the device's copy).
         heldFile !== null ? (
           <View style={{ gap: 6 }}>
             <Text selectable={selectable} accessibilityLiveRegion="polite" style={muted}>
-              {t("voiceTyping.held", { length: clockOf(heldFile.durationMs ?? 0) })}
+              {t("voiceTyping.held", { length: formatDuration(heldFile.durationMs ?? 0) })}
             </Text>
             <HeldChoiceRow
               kind="voice"
@@ -347,8 +267,8 @@ export function VoiceInputComponent({ def, scope, a11y }: ComponentProps) {
         ) : null
       ) : spoken.view.phase === "stopping" || spoken.view.phase === "transcribing" ? (
         // The words are being recognized: the recording can be kept without them (not a
-        // continuation: only the daemon side has both of its parts).
-        dictation.continuing(fieldKey) ? null : (
+        // continuation: only the daemon side has both of its parts; nor one without words).
+        dictation.continuing(fieldKey) || !words ? null : (
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
             <ActionButton icon="X" label={t("voiceTyping.keepWithoutWords")} onPress={() => void dictation.cancel(fieldKey)} theme={theme} />
           </View>
@@ -362,7 +282,7 @@ export function VoiceInputComponent({ def, scope, a11y }: ComponentProps) {
             theme={theme}
             disabled={disabled || phase === "asking" || phase === "uploading"}
           />
-          {ref && voiceTyping?.available && continuableRecording(ref, maxSeconds) ? (
+          {ref && continuableRecording(ref, maxSeconds) ? (
             <ActionButton
               icon="Mic"
               label={t("voice.continue")}
@@ -380,10 +300,11 @@ export function VoiceInputComponent({ def, scope, a11y }: ComponentProps) {
       <DictationLine
         fieldKey={fieldKey}
         maxSeconds={maxSeconds}
+        recordOnly={!words}
         held={{
           kind: "voice",
           again: () => void record(),
-          ...(voiceTyping?.available && spoken.view.ref && continuableRecording(spoken.view.ref, maxSeconds) ? { continue: () => continueRecording(null) } : {}),
+          ...(spoken.view.ref && continuableRecording(spoken.view.ref, maxSeconds) ? { continue: () => continueRecording(null) } : {}),
         }}
       />
       <DictationListener fieldKey={fieldKey} />

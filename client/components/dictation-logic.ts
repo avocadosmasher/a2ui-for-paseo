@@ -78,8 +78,11 @@ export function problemMessage(problem: DictationProblem): Message {
  * a recording is held. `choicesHere`: the held recording's choices are drawn next to the line;
  * otherwise the line says to open the field for them (a phone's field opens its card).
  */
-export function dictationLine(view: DictationView, elapsedMs: number, maxSeconds: number, options: { choicesHere?: boolean } = {}): { message: Message; danger: boolean } | null {
+export function dictationLine(view: DictationView, elapsedMs: number, maxSeconds: number, options: { choicesHere?: boolean; recordOnly?: boolean } = {}): { message: Message; danger: boolean } | null {
   const clock = recordingClock(elapsedMs, maxSeconds);
+  // `recordOnly`: a recording without speech recognition says "Recording" and "Saving", no words to wait for.
+  if (options.recordOnly && view.phase === "listening") return { message: msg("voice.clock", { clock }), danger: false };
+  if (options.recordOnly && (view.phase === "stopping" || view.phase === "transcribing")) return { message: msg("voice.saving"), danger: false };
   switch (view.phase) {
     case "holding":
       return { message: msg("voiceTyping.holding"), danger: false };

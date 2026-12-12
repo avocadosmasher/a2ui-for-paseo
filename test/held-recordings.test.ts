@@ -16,7 +16,8 @@
  *   `restoreHeld`;
  * - the daemon side (`server/dictation/sessions.ts`): `finish(..., hold)`, `resolve`, `heldOf`, the
  *   silent device held instead of dropped;
- * - a file recording (voice typing off) uploaded but held by the upload registry.
+ * - the upload registry's own holding, left for the device's copy of a continuation the daemon side
+ *   could not store (a `VoiceInput` recording is held on the daemon side with voice typing on or off).
  */
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -412,9 +413,9 @@ describe("the daemon side holds a dictation the device asked it to hold", () => 
 });
 
 // ---------------------------------------------------------------------------------------
-// A file recording (voice typing off)
+// The device's copy of a continuation the daemon side could not store
 
-describe("a file recording interrupted is uploaded, then held by the upload registry", () => {
+describe("a recording the device uploads to be held is held by the upload registry, not put in", () => {
   function transport() {
     const removed: string[] = [];
     const upload: UploadTransport = {

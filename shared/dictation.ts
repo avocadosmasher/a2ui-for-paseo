@@ -73,11 +73,13 @@ export interface DictationPlace {
 
 /**
  * What a dictation is for: text typed into a field, or a `VoiceInput` recording that is saved
- * on the daemon as WAV with its transcript.
+ * on the daemon as WAV with its transcript. `transcribe: false`: a recording without speech
+ * recognition (voice typing is off or not available here); the daemon side writes the WAV from
+ * the same chunks and starts no dictation. Missing: words are wanted (an older device).
  */
 export type DictationTarget =
   | { kind: "text"; place?: DictationPlace }
-  | { kind: "voice"; agentId: string; surfaceId: string; componentId: string; maxSeconds: number; place?: DictationPlace };
+  | { kind: "voice"; agentId: string; surfaceId: string; componentId: string; maxSeconds: number; transcribe?: boolean; place?: DictationPlace };
 
 /** The daemon side's state of one dictation, as the subscription sends it (whole, every time). */
 export interface DictationSnapshot {
@@ -113,7 +115,7 @@ export interface DictationView {
   problem: DictationProblem | null;
   /** A stored `VoiceInput` recording (`done`). */
   ref?: AttachmentRef;
-  /** `done` with something to say (a recording saved without its words). */
+  /** `done` with something to say (a recording saved without its words); `listening`: why no words will come. */
   note?: DictationProblem;
   /** `held`: the length of the audio heard. */
   heldMs?: number;
@@ -123,7 +125,8 @@ export const DICTATION_IDLE: DictationView = { phase: "idle", partial: "", text:
 
 export type DictationEvent =
   | { type: "start" }
-  | { type: "started" }
+  /** `note`: the recording goes on, but its words will not come (Paseo's dictation could not start). */
+  | { type: "started"; note?: DictationProblem }
   | { type: "refused"; problem: DictationProblem }
   | { type: "partial"; text: string }
   | { type: "stop" }
@@ -165,7 +168,7 @@ export function dictationStep(view: DictationView, event: DictationEvent): Dicta
   }
   switch (event.type) {
     case "started":
-      return view.phase === "starting" ? { ...view, phase: "listening" } : view;
+      return view.phase === "starting" ? { ...view, phase: "listening", ...(event.note ? { note: event.note } : {}) } : view;
     case "refused":
       return view.phase === "starting" ? { ...view, phase: "failed", problem: event.problem } : view;
     case "partial":

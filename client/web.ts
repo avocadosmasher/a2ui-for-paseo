@@ -1,7 +1,7 @@
 import { Linking, Platform } from "react-native";
 import { IMAGE_MAX_SIDE, mimeOfName, scaledSize } from "../shared/attachments";
 import { Pcm16Resampler, pcmDurationMs, pcmToWav } from "../shared/pcm";
-import { MediaError, type AudioPlayback, type MediaCapabilities, type PcmRecorder, type PickedFile, type VoiceRecorder } from "./media/types";
+import { type AudioPlayback, type MediaCapabilities, type PcmRecorder, type PickedFile } from "./media/types";
 
 // This plugin typechecks without the DOM library. Declare only what this module uses.
 declare const window: { open(url: string, target: string, features: string): unknown };
@@ -92,8 +92,8 @@ export function webCapabilities(): MediaCapabilities {
   const g = dom();
   const files = typeof g.document?.createElement === "function" && typeof g.File === "function";
   const touch = typeof g.matchMedia === "function" && g.matchMedia("(pointer: coarse)").matches === true;
-  const record = typeof g.navigator?.mediaDevices?.getUserMedia === "function" && typeof g.MediaRecorder === "function";
-  return { gallery: files, camera: files && touch, files, record, play: typeof g.Audio === "function" };
+  // A recording is the raw-audio recorder's (`webPcmCapable`, a WAV file played here).
+  return { gallery: files, camera: files && touch, files, record: webPcmCapable(), play: typeof g.Audio === "function" };
 }
 
 /**
@@ -165,80 +165,6 @@ export async function downscaleWebImage(file: PickedFile): Promise<PickedFile> {
     console.warn("[a2ui-for-paseo] could not downscale the image; uploading it as it is:", error);
     return file;
   }
-}
-
-/** The first recording type this browser's `MediaRecorder` makes (Chrome and Electron: WebM/Opus; Safari: MP4/AAC). */
-function recordingType(g: Dom): string {
-  for (const type of ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg;codecs=opus"]) {
-    if (typeof g.MediaRecorder.isTypeSupported !== "function" || g.MediaRecorder.isTypeSupported(type)) return type;
-  }
-  return "";
-}
-
-/** The microphone through `getUserMedia` and `MediaRecorder`; null where the browser has neither. */
-export function createWebRecorder(): VoiceRecorder | null {
-  const g = dom();
-  if (Platform.OS !== "web" || typeof g.navigator?.mediaDevices?.getUserMedia !== "function" || typeof g.MediaRecorder !== "function") return null;
-  let stream: Dom = null;
-  let recorder: Dom = null;
-  let chunks: Dom[] = [];
-  let startedAt = 0;
-  const stopTracks = () => {
-    for (const track of stream?.getTracks?.() ?? []) track.stop();
-    stream = null;
-  };
-  return {
-    async permission() {
-      try {
-        stream = await g.navigator.mediaDevices.getUserMedia({ audio: true });
-        return true;
-      } catch {
-        return false;
-      }
-    },
-    async start() {
-      stream ??= await g.navigator.mediaDevices.getUserMedia({ audio: true });
-      const type = recordingType(g);
-      recorder = type ? new g.MediaRecorder(stream, { mimeType: type }) : new g.MediaRecorder(stream);
-      chunks = [];
-      recorder.addEventListener("dataavailable", (event: Dom) => {
-        if (event.data && event.data.size > 0) chunks.push(event.data);
-      });
-      recorder.start(1000);
-      startedAt = Date.now();
-    },
-    elapsedMs() {
-      return recorder ? Date.now() - startedAt : 0;
-    },
-    async stop() {
-      const current = recorder;
-      if (!current) throw new MediaError("failed", "Nothing is being recorded.");
-      const durationMs = Date.now() - startedAt;
-      await new Promise<void>((done) => {
-        current.addEventListener("stop", () => done());
-        current.stop();
-      });
-      recorder = null;
-      stopTracks();
-      const mimeType = mimeOfName("", String(current.mimeType || "audio/webm"));
-      const blob = new g.Blob(chunks, { type: mimeType });
-      chunks = [];
-      if (!blob.size) throw new MediaError("empty", "Nothing was recorded.");
-      const extension = mimeType === "audio/mp4" ? "m4a" : mimeType === "audio/ogg" ? "ogg" : "webm";
-      const name = `voice-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.${extension}`;
-      return { ...blobFile(blob, name, mimeType, g.URL.createObjectURL(blob)), durationMs };
-    },
-    async cancel() {
-      try {
-        recorder?.stop();
-      } catch {
-        // Already stopped.
-      }
-      recorder = null;
-      chunks = [];
-      stopTracks();
-    },
-  };
 }
 
 /** Plays a recording made in this browser (an object URL). */
