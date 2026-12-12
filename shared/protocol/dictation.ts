@@ -8,7 +8,7 @@
  */
 import { defineRpc, defineSubscription } from "@getpaseo/plugin";
 import { z } from "zod";
-import { MAX_ID_CHARS, attachmentRefSchema, boundedId } from "./rpc";
+import { MAX_ID_CHARS, attachmentIdSchema, attachmentRefSchema, boundedId } from "./rpc";
 
 const sessionId = z.string().regex(/^[0-9a-f]{24}$/);
 
@@ -43,9 +43,15 @@ export const dictationTargetSchema = z.discriminatedUnion("kind", [
   }),
 ]);
 
+/**
+ * What a new dictation continues ("Continue recording"): a held dictation (its id), or a
+ * `VoiceInput` recording the field holds (its attachment id). See `ContinueFrom`.
+ */
+const continueFromSchema = z.union([z.object({ held: sessionId }), z.object({ ref: attachmentIdSchema })]);
+
 export const dictationStartRpc = defineRpc({
   name: "dictation.start",
-  input: z.object({ sessionId, target: dictationTargetSchema }),
+  input: z.object({ sessionId, target: dictationTargetSchema, continueFrom: continueFromSchema.optional() }),
   output: resultSchema,
 });
 

@@ -216,3 +216,49 @@ export function wavDurationMs(head: Uint8Array, fileSize: number): number | null
   }
   return null;
 }
+
+// ---------------------------------------------------------------------------------------
+// Continuing a recording: more PCM after a WAV file of voice typing's format
+
+/**
+ * The PCM samples of a WAV file in voice typing's format (16 kHz, 16-bit, mono, PCM), up to what
+ * the file holds, in whole samples; null for anything else (another rate or layout, another
+ * codec, not a WAV file). A view into `bytes`, not a copy.
+ */
+export function pcmOfWav(bytes: Uint8Array): Uint8Array | null {
+  if (bytes.length < 12 || readText(bytes, 0) !== "RIFF" || readText(bytes, 8) !== "WAVE") return null;
+  let format = false;
+  for (let at = 12; at + 8 <= bytes.length; ) {
+    const id = readText(bytes, at);
+    const size = readUint(bytes, at + 4, 4);
+    if (id === "fmt ") {
+      if (at + 24 > bytes.length) return null;
+      const codec = readUint(bytes, at + 8, 2);
+      const channels = readUint(bytes, at + 10, 2);
+      const rate = readUint(bytes, at + 12, 4);
+      const bits = readUint(bytes, at + 22, 2);
+      if (codec !== 1 || channels !== 1 || rate !== PCM_RATE || bits !== 16) return null;
+      format = true;
+    }
+    if (id === "data") {
+      if (!format) return null;
+      const start = at + 8;
+      const length = Math.max(0, Math.min(size, bytes.length - start));
+      return bytes.subarray(start, start + length - (length % 2));
+    }
+    at += 8 + size + (size % 2);
+  }
+  return null;
+}
+
+/** One WAV file of `wav`'s audio followed by `parts` (the header's sizes written anew); null when `wav` is not of voice typing's format. */
+export function appendPcmToWav(wav: Uint8Array, parts: readonly Uint8Array[]): Uint8Array | null {
+  const before = pcmOfWav(wav);
+  return before ? pcmToWav([before, ...parts]) : null;
+}
+
+/** Bytes of PCM a field of `maxSeconds` still takes after `usedBytes` were recorded: whole samples, never below 0. */
+export function continuationRoom(maxSeconds: number, usedBytes: number): number {
+  const room = Math.max(0, maxSeconds * PCM_BYTES_PER_SECOND - Math.max(0, usedBytes));
+  return room - (room % 2);
+}

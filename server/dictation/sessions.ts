@@ -28,10 +28,20 @@
  * `done`: the device puts nothing in until the user chooses (`resolve`: use it, or throw it away,
  * which deletes a stored recording). A held dictation is kept `heldMs` (a day), and the held
  * dictations of a form are listed (`heldOf`) for a device that started again.
+ *
+ * Continued ("Continue recording", `start` with `continueFrom`): a new dictation appends its audio
+ * and words to a held dictation (`held`) or to a `VoiceInput` recording the field holds (`ref`).
+ * The result is one recording (one WAV: the old PCM, then the new, `pcmToWav`) and one text
+ * (`joinTranscripts`); the combined length is the form's `maxSeconds` (a recording at it is refused,
+ * `at_limit`; the new audio is cut to the room left). A held dictation is claimed by one
+ * continuation at a time and is not listed, resolved or swept meanwhile; when the continuation
+ * makes the combined result (done, or held again) the held one and its stored file go, otherwise
+ * (nothing recorded, failed, cancelled) it stays held as it was. A recording in the field is never
+ * deleted here: the device lets go of it once it wrote the combined one in its place.
  */
 import { decodeChunk, type AttachmentRef } from "../../shared/attachments";
-import type { DictationProblem, DictationSnapshot, DictationTarget } from "../../shared/dictation";
-import { PCM_BYTES_PER_SECOND, pcmDurationMs, pcmToWav } from "../../shared/pcm";
+import { MIN_CONTINUE_MS, joinTranscripts, type ContinueFrom, type DictationProblem, type DictationSnapshot, type DictationTarget } from "../../shared/dictation";
+import { PCM_BYTES_PER_SECOND, continuationRoom, pcmDurationMs, pcmToWav } from "../../shared/pcm";
 import { MAX_CHUNK_SEQ } from "../../shared/protocol/dictation";
 import { DictationFailure, problemOf, type DictationAvailability, type DictationEngine, type DictationStream } from "./engine";
 
@@ -47,6 +57,11 @@ export interface RecordingSink {
   save(target: VoiceTarget, wav: Uint8Array, durationMs: number, transcript: string | null): Promise<AttachmentRef>;
   /** Deletes a stored recording the user threw away (held, never put in the form). */
   remove(target: VoiceTarget, id: string): Promise<void>;
+  /**
+   * A stored recording of the form to continue: its PCM (a WAV of voice typing's format) and its
+   * transcript as the daemon stored it; null when there is none such.
+   */
+  read(target: VoiceTarget, id: string): Promise<{ pcm: Uint8Array; transcript: string | null } | null>;
 }
 
 /** A held dictation, as `heldOf` lists it. */
@@ -101,6 +116,11 @@ interface Session {
   finishing: boolean;
   /** Finished as held (interrupted on the device, or the device went silent). */
   hold: boolean;
+  /** What this dictation continues: the held dictation it replaces (if any), and the old audio and words. */
+  previous: Session | null;
+  prefix: { pcm: Uint8Array | null; text: string | null; durationMs: number } | null;
+  /** Held, and being continued by the dictation of this id. */
+  continuedBy: string | null;
   lastActivity: number;
   endedAt: number | null;
   listeners: Set<(snapshot: DictationSnapshot) => void>;
@@ -144,21 +164,46 @@ export class DictationSessions {
     }
   }
 
-  async start(id: string, target: DictationTarget, sink?: RecordingSink): Promise<SessionResult> {
+  async start(id: string, target: DictationTarget, sink?: RecordingSink, continueFrom?: ContinueFrom): Promise<SessionResult> {
     if (!this.enabled()) return { ok: false, reason: "disabled" };
     if (this.sessions.has(id)) return { ok: false, reason: "busy", detail: "This dictation id is in use." };
     const full = this.full(target);
     if (full) return { ok: false, reason: "busy", detail: full };
+    // A held dictation continued is claimed at once (one continuation at a time); every refusal below lets go of it.
+    let previous: Session | null = null;
+    if (continueFrom && "held" in continueFrom) {
+      const held = this.sessions.get(continueFrom.held);
+      if (!held || held.snapshot.state !== "held" || !sameField(held.target, target)) return { ok: false, reason: "no_session", detail: "The held recording is no longer there." };
+      if (held.continuedBy !== null) return { ok: false, reason: "busy", detail: "This held recording is being continued already." };
+      held.continuedBy = id;
+      previous = held;
+    }
+    const refused = (result: SessionResult): SessionResult => {
+      if (previous && previous.continuedBy === id) previous.continuedBy = null;
+      return result;
+    };
     let seconds = this.maxTextSeconds;
+    let prefix: Session["prefix"] = null;
+    if (previous && target.kind === "text") prefix = { pcm: null, text: previous.snapshot.text, durationMs: previous.snapshot.durationMs ?? 0 };
     if (target.kind === "voice") {
-      if (!sink) return { ok: false, reason: "not_stored", detail: "Recordings cannot be stored here." };
+      if (!sink) return refused({ ok: false, reason: "not_stored", detail: "Recordings cannot be stored here." });
       const checked = await sink.check(target);
-      if (!checked.ok) return refusal(checked.problem);
+      if (!checked.ok) return refused(refusal(checked.problem));
       // The form's own length, not the one the device named.
       seconds = checked.maxSeconds;
+      if (continueFrom) {
+        const refId = "held" in continueFrom ? previous?.snapshot.ref?.id : continueFrom.ref;
+        const stored = refId ? await sink.read(target, refId).catch(() => null) : null;
+        if (!stored) return refused({ ok: false, reason: "not_stored", detail: "This recording cannot be continued: it is gone, or not a WAV recording of voice typing." });
+        prefix = { pcm: stored.pcm, text: stored.transcript, durationMs: pcmDurationMs(stored.pcm.length) };
+      }
       const fullNow = this.full(target);
-      if (fullNow) return { ok: false, reason: "busy", detail: fullNow };
+      if (fullNow) return refused({ ok: false, reason: "busy", detail: fullNow });
     }
+    if (this.sessions.has(id)) return refused({ ok: false, reason: "busy", detail: "This dictation id is in use." });
+    // The whole recording within the form's length: only the room left is taken.
+    const keepBytes = continuationRoom(seconds, prefix?.pcm?.length ?? 0);
+    if (prefix?.pcm && keepBytes < (MIN_CONTINUE_MS * PCM_BYTES_PER_SECOND) / 1000) return refused({ ok: false, reason: "at_limit" });
     const session: Session = {
       id,
       target,
@@ -167,8 +212,8 @@ export class DictationSessions {
       snapshot: { state: "listening", text: "" },
       audio: target.kind === "voice" ? new Map() : null,
       bytes: 0,
-      maxBytes: seconds * PCM_BYTES_PER_SECOND + SLACK_BYTES,
-      keepBytes: seconds * PCM_BYTES_PER_SECOND,
+      maxBytes: keepBytes + SLACK_BYTES,
+      keepBytes,
       lastSeq: -1,
       lastForwarded: -1,
       finishingAt: null,
@@ -176,6 +221,9 @@ export class DictationSessions {
       failure: null,
       finishing: false,
       hold: false,
+      previous,
+      prefix,
+      continuedBy: null,
       lastActivity: this.now(),
       endedAt: null,
       listeners: new Set(),
@@ -188,7 +236,7 @@ export class DictationSessions {
       });
     } catch (error) {
       this.sessions.delete(id);
-      return refusal(problemOf(error, "unavailable"));
+      return refused(refusal(problemOf(error, "unavailable")));
     }
     if (this.sessions.get(id) !== session) {
       // Cancelled while it started.
@@ -243,6 +291,7 @@ export class DictationSessions {
     const session = this.sessions.get(id);
     if (!session) return;
     this.sessions.delete(id);
+    this.releasePrevious(session);
     session.audio = null;
     session.listeners.clear();
     this.clearTimer(session);
@@ -256,6 +305,7 @@ export class DictationSessions {
   async resolve(id: string, use: boolean): Promise<SessionResult> {
     const session = this.sessions.get(id);
     if (!session || session.snapshot.state !== "held") return { ok: false, reason: "no_session" };
+    if (session.continuedBy !== null) return { ok: false, reason: "busy", detail: "This held recording is being continued." };
     this.sessions.delete(id);
     session.listeners.clear();
     const ref = session.snapshot.ref;
@@ -275,7 +325,8 @@ export class DictationSessions {
     for (const session of this.sessions.values()) {
       const place = session.target.place;
       const snapshot = session.snapshot;
-      if (snapshot.state !== "held" || !place || place.agentId !== agentId || place.surfaceId !== surfaceId) continue;
+      // One being continued is the continuation's until it ends.
+      if (snapshot.state !== "held" || session.continuedBy !== null || !place || place.agentId !== agentId || place.surfaceId !== surfaceId) continue;
       out.push({
         sessionId: session.id,
         kind: session.target.kind,
@@ -305,6 +356,7 @@ export class DictationSessions {
     const now = this.now();
     for (const session of [...this.sessions.values()]) {
       if (session.endedAt !== null) {
+        if (session.continuedBy !== null) continue;
         const keep = session.snapshot.state === "held" ? this.heldMs : this.retainMs;
         if (now - session.endedAt > keep) this.sessions.delete(session.id);
       } else if (session.finishing) {
@@ -399,14 +451,17 @@ export class DictationSessions {
     }
     if (session.endedAt !== null || this.sessions.get(session.id) !== session) return;
     const target = session.target;
-    const durationMs = pcmDurationMs(session.bytes);
+    const prefix = session.prefix;
+    const durationMs = (prefix?.durationMs ?? 0) + pcmDurationMs(session.bytes);
     if (target.kind === "text") {
+      if (text !== null && prefix) text = joinTranscripts(prefix.text, text) ?? "";
       this.end(session, text === null ? failed(session.failure ?? { reason: "failed" }) : session.hold ? { state: "held", text, durationMs } : { state: "done", text });
       return;
     }
     // The chunks received, in their order (they arrive in order), up to `finalSeq` and the
-    // form's length: never a count up to a number the device chose.
-    const parts: Uint8Array[] = [];
+    // form's length (the room the recording continued leaves): never a count up to a number the
+    // device chose. A recording continued has its old audio first.
+    const parts: Uint8Array[] = prefix?.pcm ? [prefix.pcm] : [];
     let size = 0;
     for (const [seq, part] of session.audio ?? []) {
       if (seq > finalSeq || size >= session.keepBytes) break;
@@ -421,8 +476,10 @@ export class DictationSessions {
       return;
     }
     try {
-      const transcript = text === null ? null : text.trim();
-      const ref = await session.sink!.save(target, pcmToWav(parts), pcmDurationMs(size), transcript);
+      const heard = text === null ? null : text.trim();
+      const transcript = prefix ? joinTranscripts(prefix.text, heard) : heard;
+      const total = size + (prefix?.pcm?.length ?? 0);
+      const ref = await session.sink!.save(target, pcmToWav(parts), pcmDurationMs(total), transcript);
       // Reclaimed by the sweep meanwhile: the device was told; the file stays like any unsent one.
       if (session.endedAt !== null) return;
       const note = session.failure ? { reason: "no_transcript", ...(session.failure.detail ? { detail: session.failure.detail } : {}) } : {};
@@ -435,14 +492,45 @@ export class DictationSessions {
   private end(session: Session, snapshot: DictationSnapshot): void {
     session.endedAt = this.now();
     session.audio = null;
+    session.prefix = null;
     this.clearTimer(session);
+    if (snapshot.state === "done" || snapshot.state === "held") this.retirePrevious(session);
+    else this.releasePrevious(session);
     this.publish(session, snapshot);
+  }
+
+  /** The continuation ended without its result: the held dictation it continued is held again, as it was. */
+  private releasePrevious(session: Session): void {
+    const previous = session.previous;
+    session.previous = null;
+    if (previous && previous.continuedBy === session.id) previous.continuedBy = null;
+  }
+
+  /** The continuation made the combined result: the held dictation it continued, and its stored recording, go. */
+  private retirePrevious(session: Session): void {
+    const previous = session.previous;
+    session.previous = null;
+    if (!previous || this.sessions.get(previous.id) !== previous) return;
+    this.sessions.delete(previous.id);
+    previous.listeners.clear();
+    const ref = previous.snapshot.ref;
+    if (ref && previous.target.kind === "voice" && previous.sink) {
+      const target = previous.target;
+      void previous.sink.remove(target, ref.id).catch((error: unknown) => console.error("[a2ui-for-paseo] voice typing: could not delete a continued recording:", error));
+    }
   }
 
   private publish(session: Session, snapshot: DictationSnapshot): void {
     session.snapshot = snapshot;
     for (const listener of [...session.listeners]) attempt(() => listener(snapshot));
   }
+}
+
+/** Whether a dictation for `next` may continue one held for `held`: the same kind of field, of the same form. */
+function sameField(held: DictationTarget, next: DictationTarget): boolean {
+  const samePlace = (held.place?.agentId ?? null) === (next.place?.agentId ?? null) && (held.place?.surfaceId ?? null) === (next.place?.surfaceId ?? null) && (held.place?.path ?? null) === (next.place?.path ?? null);
+  if (held.kind === "text" || next.kind === "text") return held.kind === next.kind && samePlace;
+  return held.agentId === next.agentId && held.surfaceId === next.surfaceId && held.componentId === next.componentId && samePlace;
 }
 
 function failed(problem: DictationProblem): DictationSnapshot {

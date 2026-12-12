@@ -50,6 +50,8 @@ export const DICTATION_REASONS = [
    * quiet for it). Nothing is written into a text field; a recording keeps an empty transcript.
    */
   "no_speech",
+  /** A recording to continue is already as long as its field takes (`maxSeconds`). */
+  "at_limit",
 ] as const;
 export type DictationReason = (typeof DICTATION_REASONS)[number];
 
@@ -224,6 +226,56 @@ export function fromSnapshot(view: DictationView, snapshot: DictationSnapshot): 
     case "held":
       return dictationStep(view, { type: "held", text: snapshot.text, ...(snapshot.ref ? { ref: snapshot.ref } : {}), ...(snapshot.durationMs !== undefined ? { durationMs: snapshot.durationMs } : {}) });
   }
+}
+
+// ---------------------------------------------------------------------------------------
+// Continuing a recording ("Continue recording")
+
+/**
+ * What a new dictation continues: a held one (`held`: its id; text or a `VoiceInput` recording),
+ * or a `VoiceInput` recording the field holds (`ref`: its attachment id). The daemon side appends
+ * the new audio to the old (one WAV) and the new words to the old (one transcript).
+ */
+export type ContinueFrom = { held: string } | { ref: string };
+
+/** The least of a field's length a recording must leave for "Continue recording" to be offered. */
+export const MIN_CONTINUE_MS = 1000;
+
+/**
+ * Whether a `VoiceInput` recording can be continued: a WAV file (voice typing's format, which the
+ * daemon side can append to) of known length that leaves at least `MIN_CONTINUE_MS` of the
+ * field's `maxSeconds`.
+ */
+export function continuableRecording(ref: AttachmentRef, maxSeconds: number): boolean {
+  if (ref.kind !== "audio" || !/^audio\/(x-)?wave?$/.test(ref.mimeType) || ref.durationMs === undefined) return false;
+  return maxSeconds * 1000 - ref.durationMs >= MIN_CONTINUE_MS;
+}
+
+/**
+ * The words of a recording and of its continuation, as one transcript: joined with one space, an
+ * empty part adding nothing. A part recorded without speech recognition (null) adds no words;
+ * with none on either side there is no transcript.
+ */
+export function joinTranscripts(before: string | null | undefined, after: string | null | undefined): string | null {
+  const parts = [before, after].filter((part): part is string => typeof part === "string");
+  if (parts.length === 0) return null;
+  return parts
+    .map((part) => part.trim())
+    .filter((part) => part !== "")
+    .join(" ");
+}
+
+/**
+ * A continuation of a held recording, by its state: `replaced` when the daemon side made the
+ * combined one (done, or held again), `restore` when it ended without it (refused, failed,
+ * cancelled, or kept on the device without the daemon side's recording), so the held one is shown
+ * again; `running` while it is under way.
+ */
+export function continuationOutcome(view: DictationView): "replaced" | "restore" | "running" {
+  if (isActive(view) || view.phase === "idle") return "running";
+  if (view.phase === "held") return "replaced";
+  if (view.phase === "done" && view.note?.reason !== "salvaged") return "replaced";
+  return "restore";
 }
 
 /** A new dictation's id: 24 hex digits (the upload chunk framing carries it like an attachment id). */

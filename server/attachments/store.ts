@@ -358,6 +358,11 @@ export class AttachmentStore {
     return { ref: refOf(meta), path, meta };
   }
 
+  /** The bytes of a stored attachment (`lookup` found it for its agent and form). */
+  async bytesOf(stored: StoredAttachment): Promise<Uint8Array> {
+    return new Uint8Array(await readFile(stored.path));
+  }
+
   /**
    * The file as an image block for the agent, or null when its bytes are not JPEG, PNG, GIF or
    * WebP (the type is the one the bytes show, not the one the device named).

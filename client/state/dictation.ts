@@ -33,6 +33,13 @@
  * adopted), records again, or discards it (`discardHeld`). A device that started again gets the
  * held dictations of a form from the daemon side (`restoreHeld`).
  *
+ * "Continue recording": `continueHeld` starts a dictation that continues a held one, `start` with
+ * `append` one that continues the `VoiceInput` recording the field holds. The daemon side appends
+ * the new audio and words to the old (one recording, one text); the clock counts the whole
+ * recording (`offsetMs`), so the stop at `maxSeconds` is the field's length. A continuation of a
+ * held recording that ends without the daemon side's combined result (refused, failed, cancelled,
+ * kept on the device only) shows the held one again, with why (`continuationOutcome`).
+ *
  * One dictation holds the microphone at a time (`holder`); the field it belongs to is read-only
  * while it runs, and the final text is written once (`bindWriter`): by the writer of the place
  * that started it (the large editor, at its caret) when it is drawn, else by the field's other
@@ -43,10 +50,12 @@ import { encodeChunk, type AttachmentRef } from "../../shared/attachments";
 import {
   DICTATION_IDLE,
   DICTATION_REASONS,
+  continuationOutcome,
   dictationStep,
   fromSnapshot,
   isActive,
   newSessionId,
+  type ContinueFrom,
   type DictationEvent,
   type DictationProblem,
   type DictationReason,
@@ -62,7 +71,7 @@ import { ChunkFailure, ChunkSender } from "./dictation-send";
 /** The requests, as a form's surface view binds them (`useRpc`). */
 export interface DictationTransport {
   status(): Promise<{ available: boolean; reason?: string; detail?: string }>;
-  start(input: { sessionId: string; target: DictationTarget }): Promise<DictationRpcResult>;
+  start(input: { sessionId: string; target: DictationTarget; continueFrom?: ContinueFrom }): Promise<DictationRpcResult>;
   chunk(bytes: Uint8Array): Promise<DictationRpcResult>;
   finish(input: { sessionId: string; finalSeq: number; hold?: boolean }): Promise<DictationRpcResult>;
   cancel(input: { sessionId: string }): Promise<DictationRpcResult>;
@@ -128,6 +137,22 @@ interface Session {
   previewUri: string | null;
   delivered: boolean;
   cleanups: (() => void)[];
+  /** What this dictation continues (the daemon side is told), and the held dictation it replaces here. */
+  continueFrom: ContinueFrom | null;
+  previous: Session | null;
+  /** The length of the recording it continues: the clock and the stop at `maxSeconds` count it. */
+  offsetMs: number;
+}
+
+/** What starts a dictation (`start`, `continueHeld`). */
+export interface DictationStart {
+  key: string;
+  role: DictationRole;
+  target: DictationTarget;
+  transport: DictationTransport;
+  maxSeconds: number;
+  /** A `VoiceInput`: where its recording goes when the daemon side cannot store it. */
+  keep?: (audio: RecordedAudio) => void;
 }
 
 function reasonOf(value: string | undefined, fallback: DictationReason): DictationReason {
@@ -193,23 +218,44 @@ export class DictationController {
     return this.holding?.key ?? null;
   }
 
+  /** The length of the field's recording so far: a recording continued counts its old part. */
   elapsedMs(key: string): number {
     const session = this.sessions.get(key);
-    return session && session.startedAt > 0 ? this.now() - session.startedAt : 0;
+    if (!session) return 0;
+    return session.offsetMs + (session.startedAt > 0 ? this.now() - session.startedAt : 0);
   }
 
-  async start(input: {
-    key: string;
-    role: DictationRole;
-    target: DictationTarget;
-    transport: DictationTransport;
-    maxSeconds: number;
-    /** A `VoiceInput`: where its recording goes when the daemon side cannot store it. */
-    keep?: (audio: RecordedAudio) => void;
-  }): Promise<DictationView> {
+  /** Whether the field's dictation continues a recording (its words and audio are joined on the daemon side). */
+  continuing(key: string): boolean {
+    const session = this.sessions.get(key);
+    return session !== undefined && session.continueFrom !== null && isActive(session.view);
+  }
+
+  /**
+   * Starts a dictation into the field. `append`: a `VoiceInput` recording the field holds, which
+   * this one continues (the daemon side appends to it; the combined recording replaces it).
+   */
+  async start(input: DictationStart & { append?: AttachmentRef }): Promise<DictationView> {
     const existing = this.sessions.get(input.key);
-    // Running, or held: a held recording is used or discarded first, never replaced.
+    // Running, or held: a held recording is used, continued or discarded first, never replaced.
     if (existing && (isActive(existing.view) || existing.view.phase === "held")) return existing.view;
+    const append = input.append;
+    return this.begin(input, append ? { continueFrom: { ref: append.id }, previous: null, offsetMs: append.durationMs ?? 0 } : null);
+  }
+
+  /**
+   * "Continue recording" on a held recording: a new dictation whose audio and words the daemon side
+   * appends to the held one's. Until it ends with the combined result the held one is kept here; it
+   * is shown again when the continuation ends without it.
+   */
+  async continueHeld(key: string, input: Omit<DictationStart, "key">): Promise<DictationView> {
+    const held = this.sessions.get(key);
+    if (!held || held.view.phase !== "held") return this.viewOf(key);
+    await this.begin({ ...input, key }, { continueFrom: { held: held.id }, previous: held, offsetMs: held.view.heldMs ?? 0 });
+    return this.viewOf(key);
+  }
+
+  private async begin(input: DictationStart, continuation: { continueFrom: ContinueFrom; previous: Session | null; offsetMs: number } | null): Promise<DictationView> {
     const session: Session = {
       key: input.key,
       id: newSessionId(),
@@ -232,6 +278,9 @@ export class DictationController {
       previewUri: null,
       delivered: false,
       cleanups: [],
+      continueFrom: continuation?.continueFrom ?? null,
+      previous: continuation?.previous ?? null,
+      offsetMs: continuation?.offsetMs ?? 0,
     };
     this.sessions.set(input.key, session);
     if (this.holding !== null && this.holding.key !== input.key) return this.refuse(session, { reason: "busy" });
@@ -276,7 +325,7 @@ export class DictationController {
 
     let started: DictationRpcResult;
     try {
-      started = await session.transport.start({ sessionId: session.id, target: session.target });
+      started = await session.transport.start({ sessionId: session.id, target: session.target, ...(session.continueFrom ? { continueFrom: session.continueFrom } : {}) });
     } catch (error) {
       started = { ok: false, reason: "daemon", detail: detailOf(error) };
     }
@@ -455,6 +504,9 @@ export class DictationController {
       previewUri: null,
       delivered: false,
       cleanups: [],
+      continueFrom: null,
+      previous: null,
+      offsetMs: 0,
     });
     this.changed();
   }
@@ -537,7 +589,8 @@ export class DictationController {
   async cancel(key: string): Promise<void> {
     const session = this.sessions.get(key);
     if (!session || !isActive(session.view)) return;
-    if (session.keep && (session.view.phase === "stopping" || session.view.phase === "transcribing")) return this.rescue(session, { reason: "salvaged" });
+    // A continuation keeps no recording of its own here: only the daemon side has both parts.
+    if (session.keep && !session.continueFrom && (session.view.phase === "stopping" || session.view.phase === "transcribing")) return this.rescue(session, { reason: "salvaged" });
     this.step(session, { type: "cancel" });
     this.release(session);
     this.tellCancel(session);
@@ -570,7 +623,24 @@ export class DictationController {
     if (after.phase === "done") this.deliver(session);
     // A held recording keeps the copy made here for playback until the user chose.
     if (!isActive(after) && after.phase !== "held") this.dropPreview(session);
+    this.settleContinuation(session);
     this.changed();
+  }
+
+  /**
+   * A continuation of a held recording that ended: the combined result replaced the held one (the
+   * daemon side let go of it), or the held one is shown again as it was, with why the continuation
+   * ended (`continuationOutcome`).
+   */
+  private settleContinuation(session: Session): void {
+    const previous = session.previous;
+    if (!previous || this.sessions.get(session.key) !== session) return;
+    const outcome = continuationOutcome(session.view);
+    if (outcome === "running") return;
+    session.previous = null;
+    if (outcome === "replaced") return;
+    previous.view = { ...previous.view, problem: session.view.phase === "failed" ? session.view.problem : null };
+    this.sessions.set(session.key, previous);
   }
 
   /** A place that can write the final text into the field `key`; returns the unbind function. */
@@ -670,6 +740,7 @@ export class DictationController {
     if (next === session.view) return;
     session.view = next;
     if (!isActive(next) && next.phase !== "held") this.dropPreview(session);
+    this.settleContinuation(session);
     this.changed();
   }
 

@@ -65,6 +65,7 @@ const REASON_KEYS: Record<DictationReason, MessageKey> = {
   no_session: "voiceTyping.reason.no_session",
   salvaged: "voiceTyping.reason.salvaged",
   no_speech: "voiceTyping.reason.no_speech",
+  at_limit: "voiceTyping.reason.at_limit",
 };
 
 /** A reason in the app's language; `detail` is the daemon's own text (or a model id), shown as it is. */
@@ -110,7 +111,7 @@ export function transcriptLine(ref: AttachmentRef): Message | null {
 
 /** One choice on a held recording. */
 export interface HeldChoice {
-  action: "use" | "again" | "discard";
+  action: "use" | "continue" | "again" | "discard";
   label: MessageKey;
   hint: MessageKey;
   primary: boolean;
@@ -118,12 +119,14 @@ export interface HeldChoice {
 
 /**
  * The choices on a recording held because its field closed: use it (a text field gets the words
- * heard so far at the cursor; a `VoiceInput` keeps the recording so far as its answer), record
- * again (the held one is thrown away), or discard it.
+ * heard so far at the cursor; a `VoiceInput` keeps the recording so far as its answer), continue
+ * it (`canContinue`: more is recorded after it, one recording and one text), record again (the
+ * held one is thrown away), or discard it.
  */
-export function heldChoices(kind: "text" | "voice"): HeldChoice[] {
+export function heldChoices(kind: "text" | "voice", options: { canContinue?: boolean } = {}): HeldChoice[] {
   return [
     { action: "use", label: "voiceTyping.useHeld", hint: kind === "voice" ? "voiceTyping.useHeldVoiceHint" : "voiceTyping.useHeldHint", primary: true },
+    ...(options.canContinue ? [{ action: "continue" as const, label: "voiceTyping.continue" as const, hint: kind === "voice" ? ("voiceTyping.continueVoiceHint" as const) : ("voiceTyping.continueHint" as const), primary: false }] : []),
     { action: "again", label: "voiceTyping.recordAgain", hint: "voiceTyping.recordAgainHint", primary: false },
     { action: "discard", label: "voiceTyping.discardHeld", hint: "voiceTyping.discardHeldHint", primary: false },
   ];

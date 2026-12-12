@@ -21,13 +21,20 @@
  * dictation off, its model missing, the daemon unreachable), the field says why and records the
  * file as before, without a transcript. When it fails on the way (a chunk or the finish refused,
  * the daemon side could not store it), or the user stops waiting for the words, the device's own
- * copy of the recording is uploaded like a file recording (`keep`), without its words. */
+ * copy of the recording is uploaded like a file recording (`keep`), without its words.
+ *
+ * "Continue recording" (a recording made with voice typing, a WAV with room left in `maxSeconds`;
+ * also on a held one): more is recorded after it, and the daemon side makes one recording of both
+ * parts with one transcript; the combined reference replaces the field's like any new recording
+ * (the old file is let go of once it is written). The device's copy of a continuation is only the
+ * new part, so if the daemon side cannot store it, that copy is held for the user's choice, never
+ * put in the field over the recording it continued. */
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { AppState, Text, View } from "react-native";
 import { attachmentJson, formatDuration, readAttachmentRef, voiceRefusal, voiceSeconds } from "../../shared/attachments";
 import { evaluateSafe, evaluateString } from "../../shared/eval/evaluate";
 import { createPlayer, createRecorder, mediaCapabilities, releasePreview } from "../media/sources";
-import type { AudioPlayback, VoiceRecorder } from "../media/types";
+import type { AudioPlayback, RecordedAudio, VoiceRecorder } from "../media/types";
 import { msg, say, type Message } from "../message";
 import { dictation } from "../state/dictation-instance";
 import { useRenderContext, useSelectableText } from "../renderer/context";
@@ -38,6 +45,7 @@ import { ActionButton, Detail, ProgressBar, SquareButton, Thumbnail } from "./at
 import { mediaErrorMessage, recordingClock, recordingDetail, recordingDone, refusalMessage, voicePhase } from "./attachment-logic";
 import { DictationLine, DictationListener, HeldChoiceRow, useFieldDictation } from "./DictationButton";
 import { problemMessage, transcriptLine } from "./dictation-logic";
+import { continuableRecording, type DictationTarget } from "../../shared/dictation";
 import { boundPath, CheckMessages, useFailingChecks, useInputName, useShownLabel } from "./shared";
 import { formatDuration as clockOf } from "../../shared/attachments";
 import type { ComponentProps } from "./types";
@@ -150,6 +158,27 @@ export function VoiceInputComponent({ def, scope, a11y }: ComponentProps) {
     setValue(path, attachmentJson(next));
   });
 
+  const voiceTarget: DictationTarget = { kind: "voice", agentId, surfaceId, componentId: def.id, maxSeconds, ...(path ? { place: { agentId, surfaceId, path } } : {}) };
+
+  /**
+   * "Continue recording": the recording the field holds (`append`), or the held one. The device's
+   * copy of the new part, if the daemon side cannot store the whole, is held, not put in.
+   */
+  const continueRecording = (append: typeof ref) => {
+    const destination = targetRef.current;
+    if (!voiceTyping || !destination) return;
+    setNotice(null);
+    const input = {
+      role: "voice" as const,
+      target: voiceTarget,
+      transport: voiceTyping.transport,
+      maxSeconds,
+      keep: (audio: RecordedAudio) => void uploads.start(destination, audio, "audio", audio.durationMs, { hold: true }),
+    };
+    if (append) void dictation.start({ ...input, key: fieldKey, append });
+    else void dictation.continueHeld(fieldKey, input);
+  };
+
   const record = async () => {
     setNotice(null);
     const destination = targetRef.current;
@@ -157,7 +186,7 @@ export function VoiceInputComponent({ def, scope, a11y }: ComponentProps) {
       const view = await dictation.start({
         key: fieldKey,
         role: "voice",
-        target: { kind: "voice", agentId, surfaceId, componentId: def.id, maxSeconds, ...(path ? { place: { agentId, surfaceId, path } } : {}) },
+        target: voiceTarget,
         transport: voiceTyping.transport,
         maxSeconds,
         // The daemon side could not store it: the device's copy goes as an upload (outside React).
@@ -317,10 +346,13 @@ export function VoiceInputComponent({ def, scope, a11y }: ComponentProps) {
           </View>
         ) : null
       ) : spoken.view.phase === "stopping" || spoken.view.phase === "transcribing" ? (
-        // The words are being recognized: the recording can be kept without them.
-        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-          <ActionButton icon="X" label={t("voiceTyping.keepWithoutWords")} onPress={() => void dictation.cancel(fieldKey)} theme={theme} />
-        </View>
+        // The words are being recognized: the recording can be kept without them (not a
+        // continuation: only the daemon side has both of its parts).
+        dictation.continuing(fieldKey) ? null : (
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+            <ActionButton icon="X" label={t("voiceTyping.keepWithoutWords")} onPress={() => void dictation.cancel(fieldKey)} theme={theme} />
+          </View>
+        )
       ) : (
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
           <ActionButton
@@ -330,12 +362,30 @@ export function VoiceInputComponent({ def, scope, a11y }: ComponentProps) {
             theme={theme}
             disabled={disabled || phase === "asking" || phase === "uploading"}
           />
+          {ref && voiceTyping?.available && continuableRecording(ref, maxSeconds) ? (
+            <ActionButton
+              icon="Mic"
+              label={t("voice.continue")}
+              hint={t("voice.continueHint")}
+              onPress={() => continueRecording(ref)}
+              theme={theme}
+              disabled={disabled || phase === "asking" || phase === "uploading"}
+            />
+          ) : null}
           <Text selectable={selectable} style={[muted, { alignSelf: "center" }]}>
             {t("voice.limit", { clock: formatDuration(maxSeconds * 1000) })}
           </Text>
         </View>
       )}
-      <DictationLine fieldKey={fieldKey} maxSeconds={maxSeconds} held={{ kind: "voice", again: () => void record() }} />
+      <DictationLine
+        fieldKey={fieldKey}
+        maxSeconds={maxSeconds}
+        held={{
+          kind: "voice",
+          again: () => void record(),
+          ...(voiceTyping?.available && spoken.view.ref && continuableRecording(spoken.view.ref, maxSeconds) ? { continue: () => continueRecording(null) } : {}),
+        }}
+      />
       <DictationListener fieldKey={fieldKey} />
       {notice ? (
         <Text selectable={selectable} accessibilityLiveRegion="polite" style={{ color: theme.colors.statusDanger, fontSize: FONT_SMALL }}>

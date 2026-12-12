@@ -79,7 +79,7 @@ import { renderLabel, renderShown } from "../../shared/i18n/render";
 import { LABEL_SEPARATOR, type Shown } from "../../shared/i18n/text";
 import { shownChecks } from "../components/check-text";
 import { echoedOtherText, otherEditorName, otherRowLabel, writeOtherText } from "../components/open-choice-logic";
-import { DictationLine, MicButton, placeOfField, startTextDictation, useDictationWriter, useFieldDictation } from "../components/DictationButton";
+import { continueTextDictation, DictationLine, MicButton, placeOfField, startTextDictation, useDictationWriter, useFieldDictation } from "../components/DictationButton";
 import { caretPlaced, caretReported, dictatable, NO_CARET, type CaretMemory, type CaretSelection } from "../components/dictation-logic";
 import { FieldFooter, SafeIcon } from "../components/shared";
 import {
@@ -517,6 +517,10 @@ function EditorBody({
                 again: () => {
                   if (voiceTyping) startTextDictation({ fieldKey, role: "editor", transport: voiceTyping.transport, place: placeOfField(renderContext, fieldKey) });
                 },
+                // More words after the held ones, at the same caret, as one text.
+                ...(voiceTyping?.available
+                  ? { continue: () => continueTextDictation({ fieldKey, role: "editor", transport: voiceTyping.transport, place: placeOfField(renderContext, fieldKey) }) }
+                  : {}),
               }}
             />
           </View>

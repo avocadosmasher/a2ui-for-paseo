@@ -44,7 +44,7 @@ export function registerDictation(server: PluginServerContext, surfaces: Surface
   });
   server.handle(dictationStartRpc, async (input, { paseo }) => {
     await settled();
-    return sessions.start(input.sessionId, input.target, input.target.kind === "voice" ? recordingSink(surfaces, paseo, files) : undefined);
+    return sessions.start(input.sessionId, input.target, input.target.kind === "voice" ? recordingSink(surfaces, paseo, files) : undefined, input.continueFrom);
   });
   server.handle(dictationChunkRpc, (input) => sessions.chunk(input));
   server.handle(dictationFinishRpc, (input) => sessions.finish(input.sessionId, input.finalSeq, input.hold === true));

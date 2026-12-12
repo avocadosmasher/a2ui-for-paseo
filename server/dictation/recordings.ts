@@ -7,6 +7,7 @@
  */
 import { isVoiceInput } from "../../shared/a2ui/catalogs";
 import { MAX_SURFACE_BYTES, voiceRefusal, voiceSeconds, type AttachmentRef } from "../../shared/attachments";
+import { pcmOfWav } from "../../shared/pcm";
 import { AttachmentError, type AttachmentStore } from "../attachments/store";
 import type { PaseoApi } from "../surfaces/record";
 import type { SurfaceStore } from "../surfaces/store";
@@ -53,6 +54,13 @@ export function recordingSink(surfaces: SurfaceStore, paseo: PaseoApi, files: At
     },
     async remove(target, id): Promise<void> {
       await files.remove(target.agentId, target.surfaceId, id);
+    },
+    async read(target, id) {
+      // Only an id this store gave for this agent and form, only audio, only a WAV of voice typing's format.
+      const stored = await files.lookup(target.agentId, target.surfaceId, id);
+      if (!stored || stored.meta.kind !== "audio") return null;
+      const pcm = pcmOfWav(await files.bytesOf(stored));
+      return pcm ? { pcm: pcm.slice(), transcript: typeof stored.meta.transcript === "string" ? stored.meta.transcript : null } : null;
     },
   };
 }

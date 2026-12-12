@@ -1381,10 +1381,10 @@ audio is safe on the daemon, not in the device's memory.
 
 - The field says so ("Recording on hold (0:12): it was interrupted. Nothing was put in yet."). On
   a phone the inline field says to tap it; the card that opens, the page, the dialog, a web field
-  and the `VoiceInput` offer three choices (`heldChoices`): Use it (a text field gets the words
+  and the `VoiceInput` offer the choices (`heldChoices`): Use it (a text field gets the words
   heard so far at the cursor, through the same writers as a finished dictation; a `VoiceInput`
-  keeps the recording so far, with its transcript, as its answer), Record again (the held one is
-  thrown away first), Discard. `dictation.resolve` tells the daemon side; discarding deletes a
+  keeps the recording so far, with its transcript, as its answer), Continue recording (see
+  below), Record again (the held one is thrown away first), Discard. `dictation.resolve` tells the daemon side; discarding deletes a
   stored recording. While a recording is held its field's microphone waits, and no new dictation
   starts over it.
 - The daemon side keeps a held dictation for a day (`DICTATION_HELD_MS`) and lists the held
@@ -1398,6 +1398,42 @@ audio is safe on the daemon, not in the device's memory.
   three choices; that one is held in the device's memory, so it survives the field being drawn
   again but not the app being ended (the file stays on the daemon as an unsubmitted upload).
 - Stopping with the button or at `maxSeconds` is not an interruption: the words go in as before.
+
+**Continue recording** ("이어서 녹음"; `test/continue-recording.test.ts`). A held recording (text or
+`VoiceInput`) and a `VoiceInput` recording the field holds after a normal stop can be continued:
+more is recorded after it, and the result is one recording and one text.
+
+- The device starts a new dictation that names what it continues (`dictation.start` with
+  `continueFrom`: `{held: <dictation id>}` or `{ref: <attachment id>}`; `continueHeld`, or `start`
+  with `append`). The daemon side reads the old part itself: the held dictation's words, a stored
+  recording's PCM and transcript from its own file and `meta.json` (`RecordingSink.read`: only an
+  id its store gave for this form, only a WAV of voice typing's format, `pcmOfWav`), never the
+  device's word.
+- At the end it writes one WAV (the old PCM, then the new: `pcmToWav` writes the header's sizes
+  anew; 16 kHz mono 16-bit, so no decoding) and one transcript (`joinTranscripts`: the old words
+  and the new with one space; a part made without speech recognition adds no words). It is a new
+  file with a new id. The combined length is the form's own `maxSeconds`: the room left is what the
+  continuation may take (`continuationRoom`; the rest is cut as for any recording), and a recording
+  with less than a second left is refused (`at_limit`); the device offers the choice only with a
+  second left (`continuableRecording`). The clock counts the whole recording (`offsetMs`), so the
+  stop at `maxSeconds` is the field's.
+- A held dictation is claimed by one continuation at a time; meanwhile it is not listed, resolved
+  or swept. When the continuation makes the combined result (done, or held again when interrupted
+  in turn, with both parts), the held one and its stored file go; when it brings nothing, fails or
+  is cancelled, the held one stays as it was, and the device shows it again with why
+  (`continuationOutcome`).
+- A recording in the field is never deleted by the daemon side: the combined reference goes into
+  the field like any new recording (`adopt`), and the field lets go of the old file once it wrote
+  the new one (as for "Record again"; a file already sent to the agent stays). So drafts, change
+  tracking and conflicts see one edit of one path, and a device ended in between still holds the
+  old reference to a file that is still there.
+- The device's own copy of a continuation is only the new part. If the daemon side cannot store
+  the whole, that copy is uploaded and held for the user's choice (`uploads.start(..., { hold })`),
+  never put over the recording it continued; "Keep it without the words" is not offered while a
+  continuation's words are recognized.
+- A text field continued: the new words are joined to the held ones and go in once, at the caret,
+  as one text. After a normal stop a text field needs no "continue": the caret sits after the
+  inserted words (see above), and the microphone goes on from there.
   A failure on the way to holding a `VoiceInput` recording keeps it the way any failure does (the
   device's copy is uploaded into the field, `salvaged`).
 
@@ -1455,7 +1491,8 @@ Dolphin, downloaded there. The local models detect the language themselves.
 Tests: `test/pcm.test.ts`, `test/dictation-logic.test.ts`, `test/dictation-ui-logic.test.ts`,
 `test/dictation-controller.test.ts`, `test/dictation-server.test.ts`, `test/dictation-limits.test.ts`,
 `test/recorders.test.ts` (the recorders let go of what they hold, also before `start`; the phone's
-hands the shared audio session back only if it took it), `test/held-recordings.test.ts`. The microphone on each
+hands the shared audio session back only if it took it), `test/held-recordings.test.ts`,
+`test/continue-recording.test.ts`, `test/dictation-caret.test.ts`. The microphone on each
 device, the button's place and the editor's caret are verified by hand.
 
 ## Agent updates on a form in use
