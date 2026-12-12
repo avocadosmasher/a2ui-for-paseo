@@ -78,6 +78,7 @@ export function registerHooks(
 
   server.addHook("agent.archive.after", async ({ agent }) => {
     store.forget(agent.id);
+    await store.journal?.removeAgent(agent.id).catch((error) => console.error(`[a2ui-for-paseo] could not remove the answered notes of agent ${agent.id}:`, error));
     await attachments?.removeAgent(agent.id).catch((error) => console.error(`[a2ui-for-paseo] could not remove the attachments of agent ${agent.id}:`, error));
   });
 }

@@ -5,6 +5,7 @@
  */
 import { agentModelOf } from "../../shared/changes/drafts";
 import type { SurfaceMap } from "../../shared/surface/reducer";
+import type { AnsweredJournal } from "./answered";
 import type { PaseoApi, SurfaceRecord } from "./record";
 import { rebuildFromTimeline } from "./rebuild";
 
@@ -33,6 +34,9 @@ interface Entry {
 export class SurfaceStore {
   private readonly agents = new Map<string, Entry>();
 
+  /** `journal`: answers sent whose row could not be written (they stay answered across a restart). */
+  constructor(readonly journal?: AnsweredJournal) {}
+
   /** Runs `task` with exclusive access to the agent's surfaces. */
   run<T>(paseo: PaseoApi, agentId: string, task: (agent: AgentSurfaces) => Promise<T>): Promise<T> {
     let entry = this.agents.get(agentId);
@@ -51,6 +55,7 @@ export class SurfaceStore {
         } catch (error) {
           console.error(`[a2ui-for-paseo] could not rebuild surfaces for agent ${agentId}:`, error);
         }
+        await this.journal?.apply(paseo, agentId, surfaces).catch((error) => console.error(`[a2ui-for-paseo] could not read the answered notes of agent ${agentId}:`, error));
         current.data = { agentId, surfaces, generations };
       }
       return task(current.data);

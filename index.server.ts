@@ -18,6 +18,7 @@ import { registerHooks } from "./server/hooks";
 import { registerPromptSettings } from "./server/settings";
 import { saveDraft } from "./server/surfaces/drafts";
 import { acknowledgeChanges, markSeen, resolveFieldConflict } from "./server/surfaces/review";
+import { AnsweredJournal } from "./server/surfaces/answered";
 import { SurfaceStore } from "./server/surfaces/store";
 import { submitSurface, unlockSurface } from "./server/surfaces/submit";
 import { createRenderTool } from "./server/tool/render-tool";
@@ -26,7 +27,8 @@ import { timePickerSettings } from "./shared/time-picker-settings";
 
 export default function contribute(server: PluginServerContext) {
   getAjv();
-  const store = new SurfaceStore();
+  // Answers sent whose row could not be written stay answered across a restart (a note in the plugin's folder).
+  const store = new SurfaceStore(new AnsweredJournal(dataRoot()));
   const settings = registerPromptSettings(server);
   // Paseo serves a settings document only if the server registers it.
   server.registerSettings(timePickerSettings);

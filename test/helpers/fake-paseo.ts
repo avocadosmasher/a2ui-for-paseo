@@ -3,6 +3,7 @@ import type { AgentToolDefinition, PluginServerContext } from "@getpaseo/plugin/
 import { registerHooks } from "../../server/hooks";
 import { fixedPromptSettings } from "../../server/settings";
 import type { PaseoApi } from "../../server/surfaces/record";
+import type { AnsweredJournal } from "../../server/surfaces/answered";
 import { SurfaceStore } from "../../server/surfaces/store";
 import { createRenderTool } from "../../server/tool/render-tool";
 import { surfaceRowDataSchema, type MovedRow, type SurfaceRow } from "../../shared/protocol/timeline";
@@ -66,9 +67,9 @@ export function fakePaseo() {
   };
   const paseo = api as unknown as PaseoApi;
 
-  /** A fresh plugin process: empty store, state comes back from the timeline. */
-  function connect() {
-    const store = new SurfaceStore();
+  /** A fresh plugin process: empty store, state comes back from the timeline (and `journal`, when given). */
+  function connect(options: { journal?: AnsweredJournal } = {}) {
+    const store = new SurfaceStore(options.journal);
     const tool: AgentToolDefinition = createRenderTool(store);
     const hooks = new Map<string, (payload: unknown, context: unknown) => Promise<unknown>>();
     registerHooks({ addHook: (name: string, handler: never) => hooks.set(name, handler) } as unknown as PluginServerContext, store, { json: tool, express: tool }, fixedPromptSettings({ format: "json" }));

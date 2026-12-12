@@ -59,6 +59,11 @@ export const RESULT_REASONS = [
    * form as answered could not be written; `detail` says why. The form counts as answered.
    */
   "not_marked",
+  /**
+   * `send_failed` submit: it is not known whether the answer reached the agent (the connection
+   * dropped or the request timed out after it was made); it was not sent again. `detail` says why.
+   */
+  "send_unknown",
   /** `stale` submit: the agent changed the form, and something is left to review. */
   "stale_review",
   /** `stale` submit: the agent updated the form, nothing is left to review. */

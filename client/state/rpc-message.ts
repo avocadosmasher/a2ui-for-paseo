@@ -44,6 +44,7 @@ export function refusalMessage(result: SurfaceRpcResult, fallback: MessageKey): 
   if (result.reason === "bad_values") return msg("error.badValues", { detail });
   if (result.reason !== undefined && Object.prototype.hasOwnProperty.call(WITH_DETAIL, result.reason)) return msg(WITH_DETAIL[result.reason]!, { detail });
   if (result.reason !== undefined && Object.prototype.hasOwnProperty.call(BY_REASON, result.reason)) return msg(BY_REASON[result.reason]!);
+  if (result.reason === "send_unknown") return msg("error.sendUnknown", { detail });
   if (result.code === "send_failed" && result.detail !== undefined) return msg("error.sendFailed", { detail });
   // A failed check: the message the agent wrote for it says more than a general sentence.
   if (result.code === "checks" && detail.trim()) return msg("error.detail", { detail });

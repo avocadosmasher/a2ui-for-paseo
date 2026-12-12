@@ -6,8 +6,11 @@
  * The answer goes before the lock because the daemon writes rows only for an agent it has
  * loaded, and an agent that waited an hour for the answer has been unloaded; the prompt loads
  * it again. If the lock cannot be written after the answer went out, the form still counts as
- * answered (no second answer) and the device is told (`not_marked`). If the answer cannot be
- * sent, nothing is locked and the edits that came with the request are kept.
+ * answered (no second answer) and the device is told (`not_marked`); a note in the plugin's
+ * folder keeps it answered across a restart until the row is written (`./answered.ts`). If the
+ * answer cannot be sent, nothing is locked and the edits that came with the request are kept.
+ * If it is not known whether it was sent (the connection dropped, the request timed out), it
+ * is not sent again and the user is told (`send_unknown`).
  *
  * An answer is only sent when it was given on the form as it is now, with nothing left to
  * review:
@@ -77,18 +80,54 @@ function snapshotOf(record: SurfaceRecord, lines: string[], at: string, action: 
   };
 }
 
-/** Queues the answer to the agent; a host that refuses the image blocks gets it without them. */
+/**
+ * A send whose outcome is not known: the connection to the daemon dropped or the request timed
+ * out after it was made, so the answer may have been queued. Sending again could answer twice.
+ */
+export class SendOutcomeUnknown extends Error {
+  override readonly cause: unknown;
+  constructor(cause: unknown) {
+    super(errorMessage(cause));
+    this.name = "SendOutcomeUnknown";
+    this.cause = cause;
+  }
+}
+
+/** Whether `error` leaves it open whether the request reached the daemon (`DaemonConnectionError` of Paseo's client, a timeout). */
+export function outcomeUnknown(error: unknown): boolean {
+  const facts = (typeof error === "object" && error !== null ? error : {}) as { code?: unknown; outcome?: unknown; name?: unknown; message?: unknown };
+  if (facts.outcome === "unknown" || facts.name === "DaemonConnectionError") return true;
+  if (facts.code === "DAEMON_CONNECTION_LOST" || facts.code === "DAEMON_REQUEST_TIMEOUT") return true;
+  const message = typeof facts.message === "string" ? facts.message : String(error);
+  return /\btimed? ?out\b|\btimeout\b|connection (?:was )?(?:lost|closed|reset)|socket hang up|ECONNRESET|disconnected/i.test(message);
+}
+
+/** One send: a failure whose outcome is unknown becomes `SendOutcomeUnknown`. */
+async function sendOnce(agentRef: ReturnType<PaseoApi["agents"]["ref"]>, text: string, options: Parameters<ReturnType<PaseoApi["agents"]["ref"]>["send"]>[1]): Promise<void> {
+  try {
+    await agentRef.send(text, options);
+  } catch (error) {
+    throw outcomeUnknown(error) ? new SendOutcomeUnknown(error) : error;
+  }
+}
+
+/**
+ * Queues the answer to the agent. A host that refused the image blocks (the send failed before
+ * it was queued) gets it without them; when it is not known whether the first send was queued,
+ * nothing is sent again (`SendOutcomeUnknown`).
+ */
 async function sendAnswer(agentRef: ReturnType<PaseoApi["agents"]["ref"]>, prompt: string, images: PreparedAttachments["images"]): Promise<void> {
   if (images.length === 0) {
-    await agentRef.send(prompt, { activeTurnBehavior: "queue" });
+    await sendOnce(agentRef, prompt, { activeTurnBehavior: "queue" });
     return;
   }
   try {
-    await agentRef.send(prompt, { activeTurnBehavior: "queue", images });
+    await sendOnce(agentRef, prompt, { activeTurnBehavior: "queue", images });
   } catch (error) {
-    // The paths of the files are in the answer.
+    if (error instanceof SendOutcomeUnknown) throw error;
+    // Refused, so not queued: the paths of the files are in the answer.
     console.error("[a2ui-for-paseo] sending the answer with images failed; sending it without them:", error);
-    await agentRef.send(`${prompt}\n\n${IMAGES_NOT_ATTACHED}`, { activeTurnBehavior: "queue" });
+    await sendOnce(agentRef, `${prompt}\n\n${IMAGES_NOT_ATTACHED}`, { activeTurnBehavior: "queue" });
   }
 }
 
@@ -252,6 +291,15 @@ export async function submitSurface(
           throw new Error(`The answer was not sent: ${errorMessage(error)}. Your edits are kept on this device.`);
         }
       }
+      if (error instanceof SendOutcomeUnknown) {
+        return {
+          ok: false,
+          code: "send_failed",
+          reason: "send_unknown",
+          detail: error.message,
+          error: `It is not known whether the answer reached the agent (${error.message}). Check the conversation before you submit again.`,
+        };
+      }
       return { ok: false, code: "send_failed", detail: errorMessage(error), error: `Could not send the answer to the agent: ${errorMessage(error)}` };
     }
 
@@ -263,6 +311,8 @@ export async function submitSurface(
     } catch (error) {
       console.error(`[a2ui-for-paseo] agent ${input.agentId}: the answer to ${record.state.surfaceId} was sent, but the form could not be marked as answered:`, error);
       notMarked = errorMessage(error);
+      // Kept answered across a restart too, until the row can be written.
+      await store.journal?.write(marked).catch((failure) => console.error("[a2ui-for-paseo] could not note the answered form either:", failure));
     }
     Object.assign(stored, marked);
     if (attachmentIds.length > 0 && files) {
