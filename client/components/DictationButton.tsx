@@ -86,7 +86,12 @@ export function continueTextDictation(input: { fieldKey: string; role: Dictation
   void dictation.continueHeld(input.fieldKey, { role: input.role, target, transport: input.transport, maxSeconds: input.maxSeconds ?? TEXT_DICTATION_SECONDS });
 }
 
-export function MicButton({ fieldKey, name, role, maxSeconds = TEXT_DICTATION_SECONDS }: { fieldKey: string; name: string; role: DictationRole; maxSeconds?: number }) {
+/**
+ * The microphone of a field. `beforeStart`: what the press does first when it starts a dictation
+ * (a phone's inline field opens its docked card, which the dictation then belongs to: `role`
+ * `editor`, so the card's line shows it and closing the card holds it).
+ */
+export function MicButton({ fieldKey, name, role, maxSeconds = TEXT_DICTATION_SECONDS, beforeStart }: { fieldKey: string; name: string; role: DictationRole; maxSeconds?: number; beforeStart?: () => void }) {
   const context = useRenderContext();
   const { theme, t, voiceTyping } = context;
   const { view, elsewhere } = useFieldDictation(fieldKey);
@@ -94,7 +99,10 @@ export function MicButton({ fieldKey, name, role, maxSeconds = TEXT_DICTATION_SE
   const transport = voiceTyping?.transport ?? null;
   const press = () => {
     if (!transport) return;
-    if (button.action === "start") startTextDictation({ fieldKey, role, transport, place: placeOfField(context, fieldKey), maxSeconds });
+    if (button.action === "start") {
+      beforeStart?.();
+      startTextDictation({ fieldKey, role, transport, place: placeOfField(context, fieldKey), maxSeconds });
+    }
     else if (button.action === "stop") void dictation.stop(fieldKey);
     else if (button.action === "cancel") void dictation.cancel(fieldKey);
   };

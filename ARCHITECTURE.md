@@ -1338,7 +1338,11 @@ subscription dictation.events {sessionId}: whole snapshots {state, text, ref?, r
   expand button); on every platform the large editor, always immediately left of "Done" and
   centred on it (`MicAndDone`): in the dock's input row, in the page's header bar (also on the
   page the card expands to), in the dialog's footer. On a phone the inline field stays a press
-  target (the phone input rule).
+  target (the phone input rule), with its own microphone left of the expand button (also on the
+  free-text row's box): one tap does what pressing the box does (opens the docked card) and starts
+  dictating there, as the card's dictation (`MicButton`'s `beforeStart`, role `editor`), so the
+  card shows the clock, the review and its choices, and closing it holds the recording. The box's
+  text keeps clear of both 44 pt buttons.
 - Snapshots are whole, so a device that subscribes again (a reconnect, a field drawn again) gets
   the latest. The daemon side holds a dictation whose device is silent for a minute after it sent
   audio (see "Held recordings"; one that sent none ends), keeps a result for ten, and drops audio beyond the dictation's length plus 2 s: 300 s in a text field,

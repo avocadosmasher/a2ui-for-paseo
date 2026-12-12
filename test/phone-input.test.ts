@@ -180,8 +180,12 @@ describe("phone input rule: TextField and OpenChoicePicker draw no inline input 
       expect(web).toContain("<TextInput");
       expect(web).toContain("onChangeText=");
       // The press opens the form's editor; the variant decides the container.
-      expect(phone).toContain("onPress={() => openEditor({ componentId: def.id, scopePath: scope.scopePath, indexStack: scope.indexStack })}");
+      expect(phone.includes("onPress={() => openEditor({ componentId: def.id, scopePath: scope.scopePath, indexStack: scope.indexStack })}") || phone.includes("onPress={openDock}")).toBe(true);
     }
+    expect(textFieldSource).toContain("const openDock = () => openEditor({ componentId: def.id, scopePath: scope.scopePath, indexStack: scope.indexStack });");
+    // A phone's press field of a dictatable text has its own microphone: it opens the dock and starts there.
+    expect(textFieldSource).toContain('<MicButton fieldKey={fieldKey} name={name} role="editor" beforeStart={openDock} />');
+    expect(textFieldSource).toContain("paddingRight={pressMic ? 2 * MIN_TOUCH : MIN_TOUCH}");
     const fixed = pressBranches(textFieldSource, "function FixedTextField(");
     expect(fixed.phone).toContain('masked={variant === "obscured"}');
     // The web's inline inputs are those of before.
@@ -200,7 +204,9 @@ describe("phone input rule: TextField and OpenChoicePicker draw no inline input 
     expect(phone).toContain("<PressField");
     expect(phone).not.toContain("<TextInput");
     expect(phone).toContain("muted={!view.active}");
-    expect(phone).toMatch(/if \(latest\.current\.active\) openOther\(\);\s*else apply\(pressOther\(/);
+    expect(phone).toContain("onPress={pressBox}");
+    expect(openChoiceSource).toMatch(/if \(latest\.current\.active\) openOther\(\);\s*else apply\(pressOther\(/);
+    expect(openChoiceSource).toContain('role="editor" beforeStart={pressBox} />');
     expect(web).toContain("<TextInput");
     expect(web).toContain("onChangeText={(text) => apply(typeOther(");
     // Selecting the row opens the docked input where the web focuses the box.

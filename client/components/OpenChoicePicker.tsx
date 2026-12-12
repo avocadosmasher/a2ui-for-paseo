@@ -166,6 +166,13 @@ export function OpenChoicePickerComponent({ def, scope, a11y }: ComponentProps) 
   const fieldKey = path === null ? null : fieldKeyOf(surfaceKey, path);
   const dictation = useFieldDictation(fieldKey);
   const micShown = !PRESS && fieldKey !== null && dictatable({ variant: "other", available: voiceTyping?.available ?? false, capable: true, editable: !disabled });
+  // A phone's press box has its own microphone: one tap does what pressing the box does (select
+  // the row, open the docked card) and starts dictating there.
+  const pressMic = PRESS && fieldKey !== null && dictatable({ variant: "other", available: voiceTyping?.available ?? false, capable: true, editable: !disabled });
+  const pressBox = () => {
+    if (latest.current.active) openOther();
+    else apply(pressOther(latest.current, selectedNow.current, optionValues, single));
+  };
   const caret = useRef<{ start: number; end: number } | null>(null);
   useDictationWriter(fieldKey, "inline", (spoken) => {
     if (disabled || path === null) return false;
@@ -221,11 +228,8 @@ export function OpenChoicePickerComponent({ def, scope, a11y }: ComponentProps) 
             invalid={false}
             muted={!view.active}
             lines={1}
-            paddingRight={MIN_TOUCH}
-            onPress={() => {
-              if (latest.current.active) openOther();
-              else apply(pressOther(latest.current, selectedNow.current, optionValues, single));
-            }}
+            paddingRight={pressMic ? 2 * MIN_TOUCH : MIN_TOUCH}
+            onPress={pressBox}
           />
         ) : (
         /* Pressing the greyed-out box selects the row; a selected row's box takes the press itself. */
@@ -269,6 +273,11 @@ export function OpenChoicePickerComponent({ def, scope, a11y }: ComponentProps) 
         {micShown && fieldKey !== null ? (
           <View style={{ position: "absolute", top: 0, right: MIN_TOUCH }}>
             <MicButton fieldKey={fieldKey} name={t("choice.otherInput", { name: otherLabel })} role="inline" />
+          </View>
+        ) : null}
+        {pressMic && fieldKey !== null ? (
+          <View style={{ position: "absolute", top: 0, right: MIN_TOUCH }}>
+            <MicButton fieldKey={fieldKey} name={t("choice.otherInput", { name: otherLabel })} role="editor" beforeStart={pressBox} />
           </View>
         ) : null}
         {/* Like the expand button of a TextField: 44 pt at the right end of the box, also on a submitted form (read-only). */}

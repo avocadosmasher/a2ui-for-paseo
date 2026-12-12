@@ -146,6 +146,10 @@ function GrowingTextField({ def, scope, a11y, variant }: ComponentProps & { vari
   const fieldKey = path === null ? null : fieldKeyOf(surfaceKey, path);
   const dictation = useFieldDictation(fieldKey);
   const micShown = !PRESS && fieldKey !== null && dictatable({ variant, available: voiceTyping?.available ?? false, capable: true, editable });
+  // A phone's press field has its own microphone: one tap opens the docked card and starts
+  // dictating there (the card's line shows it, its review and its choices).
+  const pressMic = PRESS && fieldKey !== null && dictatable({ variant, available: voiceTyping?.available ?? false, capable: true, editable });
+  const openDock = () => openEditor({ componentId: def.id, scopePath: scope.scopePath, indexStack: scope.indexStack });
   const selection = useRef<{ start: number; end: number } | null>(null);
   useDictationWriter(fieldKey, "inline", (spoken) => {
     if (!path || !editable) return false;
@@ -195,9 +199,10 @@ function GrowingTextField({ def, scope, a11y, variant }: ComponentProps & { vari
             lines={inlineMaxLines(layout.compact)}
             minHeight={heights.min}
             maxHeight={heights.max}
-            paddingRight={MIN_TOUCH}
+            // The text stays clear of the buttons laid over the box (the microphone, the expand button).
+            paddingRight={pressMic ? 2 * MIN_TOUCH : MIN_TOUCH}
             multiline={variant === "longText"}
-            onPress={() => openEditor({ componentId: def.id, scopePath: scope.scopePath, indexStack: scope.indexStack })}
+            onPress={openDock}
           />
         ) : (
         <View
@@ -252,6 +257,11 @@ function GrowingTextField({ def, scope, a11y, variant }: ComponentProps & { vari
         {micShown && fieldKey !== null ? (
           <View style={{ position: "absolute", top: 0, right: MIN_TOUCH }}>
             <MicButton fieldKey={fieldKey} name={name} role="inline" />
+          </View>
+        ) : null}
+        {pressMic && fieldKey !== null ? (
+          <View style={{ position: "absolute", top: 0, right: MIN_TOUCH }}>
+            <MicButton fieldKey={fieldKey} name={name} role="editor" beforeStart={openDock} />
           </View>
         ) : null}
         <Pressable
