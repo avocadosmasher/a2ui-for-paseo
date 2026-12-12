@@ -24,7 +24,7 @@ import { FONT_BODY, FONT_CAPTION, FONT_SMALL, leafMargin } from "../renderer/sty
 import type { UploadTarget } from "../state/uploads";
 import { subscribeUploads, uploads, uploadsVersion } from "../state/uploads-instance";
 import { previews, previewsVersion, previewsWanted, subscribePreviews } from "../state/previews";
-import { ActionButton, Detail, ProgressBar, SquareButton, Thumbnail } from "./attachment-parts";
+import { ActionButton, Detail, FileName, ProgressBar, SquareButton, Thumbnail } from "./attachment-parts";
 import { attachmentRows, fieldButtons, mediaErrorMessage, refusalMessage, roomLeft, withAppended, withoutRef } from "./attachment-logic";
 import { boundPath, CheckMessages, useFailingChecks, useInputName, useShownLabel } from "./shared";
 import type { ComponentProps } from "./types";
@@ -147,9 +147,7 @@ export function AttachmentInputComponent({ def, scope, a11y }: ComponentProps) {
             <View key={row.key} style={{ flexDirection: "row", alignItems: "center", gap: 10, minHeight: 48 }}>
               <Thumbnail uri={row.previewUri} icon={KIND_ICONS[row.kind]} theme={theme} />
               <View style={{ flex: 1, minWidth: 0 }}>
-                <Text selectable={selectable} numberOfLines={1} style={{ color: theme.colors.foreground, fontSize: FONT_BODY }}>
-                  {row.name}
-                </Text>
+                <FileName name={row.name} theme={theme} hint={t("attach.nameHint")} />
                 <Detail text={say(t, row.error ?? row.detail)} danger={row.state === "failed"} theme={theme} selectable={selectable} />
                 {row.state === "uploading" ? <ProgressBar progress={row.progress} theme={theme} /> : null}
               </View>

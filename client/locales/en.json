@@ -304,6 +304,7 @@
     "failedDetail": "The upload failed: {{detail}}",
     "retry": "Retry uploading {{name}}",
     "remove": "Remove {{name}}",
+    "nameHint": "Long press to show the whole name.",
     "stop": "Stop and remove {{name}}",
     "notImage": "“{{name}}” is not an image.",
     "tooLarge": "“{{name}}” is larger than {{max}}.",

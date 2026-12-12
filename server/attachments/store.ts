@@ -24,7 +24,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { appendFile, mkdir, open, readFile, readdir, rename, rm, rmdir, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
-import { ATTACHMENT_ID, decodeChunk, readAttachmentRef, sniffImageType, storedFileName, type AttachmentKind, type AttachmentRef } from "../../shared/attachments";
+import { ATTACHMENT_ID, decodeChunk, readAttachmentRef, sniffImageType, storedFileName, uniqueName, type AttachmentKind, type AttachmentRef } from "../../shared/attachments";
 import { wavDurationMs } from "../../shared/pcm";
 
 export const UNSUBMITTED_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
@@ -179,6 +179,8 @@ async function makeDir(dir: string): Promise<void> {
 
 export class AttachmentStore {
   private readonly uploads = new Map<string, Upload>();
+  /** Naming a new file and writing its `meta.json`, one at a time, so two files never take the same name. */
+  private naming: Promise<unknown> = Promise.resolve();
 
   constructor(
     readonly root: string,
@@ -230,6 +232,38 @@ export class AttachmentStore {
       if (meta) total += meta.size;
     }
     return total;
+  }
+
+  /** The names of the form's stored files (`meta.json`), but `except`'s. */
+  private async namesOf(agentId: string, surfaceId: string, except: string): Promise<Set<string>> {
+    const names = new Set<string>();
+    const dir = this.surfaceDir(agentId, surfaceId);
+    let ids: string[] = [];
+    try {
+      ids = await readdir(dir);
+    } catch {
+      return names;
+    }
+    for (const id of ids) {
+      if (id === except || !ATTACHMENT_ID.test(id)) continue;
+      const meta = await this.readMeta(inside(dir, join(dir, id)));
+      if (meta) names.add(meta.name);
+    }
+    return names;
+  }
+
+  /**
+   * Writes the `meta.json` of a new file under a name no other file of the form has
+   * (`uniqueName`: a second `photo.jpg` is `photo-2.jpg`), one file at a time.
+   */
+  private named(agentId: string, surfaceId: string, dir: string, meta: StoredMeta): Promise<StoredMeta> {
+    const task = this.naming.then(async () => {
+      const named = { ...meta, name: uniqueName(meta.name, await this.namesOf(agentId, surfaceId, meta.id)) };
+      await this.writeMeta(dir, named);
+      return named;
+    });
+    this.naming = task.catch(() => undefined);
+    return task;
   }
 
   /** Starts an upload; the caller has checked the field's limits. Returns the attachment's id. */
@@ -295,9 +329,9 @@ export class AttachmentStore {
       file,
       createdAt: new Date(this.now()).toISOString(),
     };
-    await this.writeMeta(upload.dir, meta);
+    const named = await this.named(agentId, surfaceId, upload.dir, meta);
     this.uploads.delete(id);
-    return refOf(meta);
+    return refOf(named);
   }
 
   /**
@@ -326,8 +360,7 @@ export class AttachmentStore {
       file,
       createdAt: new Date(this.now()).toISOString(),
     };
-    await this.writeMeta(dir, meta);
-    return refOf(meta);
+    return refOf(await this.named(input.agentId, input.surfaceId, dir, meta));
   }
 
   /**

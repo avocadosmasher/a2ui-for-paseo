@@ -235,6 +235,37 @@ export function storedFileName(name: string, mimeType: string): string {
 // Sizes and scaling
 
 /** A byte count as people read it, fixed English on every device (`512 B`, `8.5 KB`, `340 KB`, `1.2 MB`). */
+/** `2026-12-13-090507`: the device's local date and time, to the second, for a file's name. */
+export function fileStamp(at: Date): string {
+  const two = (value: number) => String(value).padStart(2, "0");
+  return `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())}-${two(at.getHours())}${two(at.getMinutes())}${two(at.getSeconds())}`;
+}
+
+/** The name of a photo the camera took: `photo-YYYY-MM-DD-HHmmss.jpg`, the device's local time (not the picker's UUID). */
+export function cameraPhotoName(at: Date): string {
+  return `photo-${fileStamp(at)}.jpg`;
+}
+
+/** `name` split before its extension (`photo` + `.jpg`); a leading dot is not an extension. */
+function splitExtension(name: string): { stem: string; extension: string } {
+  const dot = name.lastIndexOf(".");
+  return dot > 0 ? { stem: name.slice(0, dot), extension: name.slice(dot) } : { stem: name, extension: "" };
+}
+
+/**
+ * `name`, or `name` with `-2`, `-3`, ... before its extension when a file of the form has it
+ * already (letter case aside): the agent tells files of the same name apart.
+ */
+export function uniqueName(name: string, taken: ReadonlySet<string>): string {
+  const lower = new Set([...taken].map((entry) => entry.toLowerCase()));
+  if (!lower.has(name.toLowerCase())) return name;
+  const { stem, extension } = splitExtension(name);
+  for (let n = 2; ; n += 1) {
+    const candidate = `${stem}-${n}${extension}`;
+    if (!lower.has(candidate.toLowerCase())) return candidate;
+  }
+}
+
 export function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes < 1024) return `${Math.max(0, Math.round(bytes || 0))} B`;
   const kb = bytes / 1024;

@@ -43,7 +43,7 @@ import { useRenderContext, useSelectableText } from "../renderer/context";
 import { FONT_BODY, FONT_CAPTION, FONT_SMALL, leafMargin } from "../renderer/styles";
 import type { UploadTarget } from "../state/uploads";
 import { subscribeUploads, uploads, uploadsVersion } from "../state/uploads-instance";
-import { ActionButton, Detail, ProgressBar, SquareButton, Thumbnail } from "./attachment-parts";
+import { ActionButton, Detail, FileName, ProgressBar, SquareButton, Thumbnail } from "./attachment-parts";
 import { recordingDetail, voicePhase } from "./attachment-logic";
 import { DictationLine, DictationListener, HeldChoiceRow, useFieldDictation } from "./DictationButton";
 import { PlayButton, useRecordingPlayer, type RecordingSource } from "./recording-player";
@@ -197,9 +197,7 @@ export function VoiceInputComponent({ def, scope, a11y }: ComponentProps) {
         <View style={{ flexDirection: "row", alignItems: "center", gap: 10, minHeight: 48 }}>
           <Thumbnail uri={null} icon="FileAudio" theme={theme} />
           <View style={{ flex: 1, minWidth: 0 }}>
-            <Text selectable={selectable} numberOfLines={1} style={{ color: theme.colors.foreground, fontSize: FONT_BODY }}>
-              {t("voice.recording")}
-            </Text>
+            <FileName name={ref.name} label={`${t("voice.recording")}: ${ref.name}`} theme={theme} hint={t("attach.nameHint")} />
             <Detail text={say(t, recordingDetail(ref))} theme={theme} selectable={selectable} />
             {transcript ? <Detail text={say(t, transcript)} theme={theme} selectable={selectable} /> : null}
           </View>

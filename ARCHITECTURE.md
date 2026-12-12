@@ -1122,6 +1122,18 @@ not know of each other. A recording interrupted (the app going to the background
 `VoiceInput` no longer drawn, the engine taken) stops at once and is held, never put in by itself
 (see "Held recordings" under "Voice typing").
 
+**Names.** A photo the camera took is named after the device's local time,
+`photo-YYYY-MM-DD-HHmmss.jpg` (`cameraPhotoName`; a phone's picker names it by a UUID, a browser
+`image.jpg`), also when it is recovered after the app was ended. The daemon keeps the names of a
+form's files unique (`uniqueName`, letter case aside): a second `photo-...jpg` of the same second
+is stored as `photo-...-2.jpg`, then `-3`; the name is chosen and `meta.json` written one file at
+a time (`AttachmentStore.named`). A row shows the name on one line cut in the middle with its
+extension kept (`very-long-na…ile.jpg`: `middleEllipsis`, wide characters and emoji counted as two
+columns and never split, fitted to the row's measured width by `fitNameColumns`, React Native's
+own middle ellipsis as the safety net), the whole name in the accessibility label and on a long
+press (`FileName`, `test/file-names.test.ts`); a `VoiceInput` row shows its recording's name the
+same way.
+
 **A pick the app was ended during** (`client/media/pending-pick.ts`, `test/pending-pick.test.ts`).
 On the owner's phone (Samsung, Android 16, Paseo 0.21.1) a photo taken with the camera was not
 added, and the thumbnails of the images already attached were gone after it. Both need the

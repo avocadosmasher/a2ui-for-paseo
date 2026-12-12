@@ -184,3 +184,88 @@ export function recordingClock(elapsedMs: number, maxSeconds: number): string {
 export function recordingDetail(ref: AttachmentRef): Message {
   return msg("voice.detail", { length: formatDuration(ref.durationMs ?? 0), size: formatBytes(ref.size) });
 }
+
+// ---------------------------------------------------------------------------------------
+// A file's name on one line
+
+/** Hangul, Han, kana, CJK punctuation, full-width forms and emoji: two columns on screen. */
+function wide(codePoint: number): boolean {
+  return (
+    (codePoint >= 0x1100 && codePoint <= 0x115f) ||
+    (codePoint >= 0x2e80 && codePoint <= 0xa4cf) ||
+    (codePoint >= 0xac00 && codePoint <= 0xd7a3) ||
+    (codePoint >= 0xf900 && codePoint <= 0xfaff) ||
+    (codePoint >= 0xfe30 && codePoint <= 0xfe4f) ||
+    (codePoint >= 0xff00 && codePoint <= 0xff60) ||
+    (codePoint >= 0xffe0 && codePoint <= 0xffe6) ||
+    (codePoint >= 0x1f300 && codePoint <= 0x1faff) ||
+    (codePoint >= 0x20000 && codePoint <= 0x3fffd)
+  );
+}
+
+function columnsOf(char: string): number {
+  return wide(char.codePointAt(0) ?? 0) ? 2 : 1;
+}
+
+/** The columns `text` takes: a wide character two, any other one (by code point, never half an emoji). */
+export function displayColumns(text: string): number {
+  let total = 0;
+  for (const char of Array.from(text)) total += columnsOf(char);
+  return total;
+}
+
+/** The longest start of `chars` within `room` columns. */
+function headOf(chars: readonly string[], room: number): string {
+  let used = 0;
+  let out = "";
+  for (const char of chars) {
+    const width = columnsOf(char);
+    if (used + width > room) break;
+    used += width;
+    out += char;
+  }
+  return out;
+}
+
+/** The longest end of `chars` within `room` columns. */
+function tailOf(chars: readonly string[], room: number): string {
+  let used = 0;
+  let out = "";
+  for (let i = chars.length - 1; i >= 0; i -= 1) {
+    const width = columnsOf(chars[i]!);
+    if (used + width > room) break;
+    used += width;
+    out = chars[i]! + out;
+  }
+  return out;
+}
+
+/** The longest extension kept whole when a name is cut (`.jpeg`, `.docx`, `.tar.gz` is `.gz`). */
+const MAX_EXTENSION_CHARS = 8;
+
+/**
+ * `name` within `maxColumns` columns on one line: as it is when it fits, else its start, "…", a
+ * little of its end, and its extension kept whole (`very-long-na…ile.jpg`). A name whose extension
+ * leaves no room is cut in the middle as a whole.
+ */
+export function middleEllipsis(name: string, maxColumns: number): string {
+  if (displayColumns(name) <= maxColumns) return name;
+  const dot = name.lastIndexOf(".");
+  const extension = dot > 0 && name.length - dot <= MAX_EXTENSION_CHARS + 1 && !/\s/.test(name.slice(dot)) ? name.slice(dot) : "";
+  // The extension is kept only when it leaves room for a little of the name.
+  const kept = extension && maxColumns - 1 - displayColumns(extension) >= 2 ? extension : "";
+  const chars = Array.from(kept ? name.slice(0, dot) : name);
+  const room = Math.max(1, maxColumns - 1 - displayColumns(kept));
+  // Most of the room for the start (where names differ most), a quarter for the end.
+  const tailRoom = room >= 2 ? Math.max(1, Math.floor(room / 4)) : 0;
+  const head = headOf(chars, room - tailRoom);
+  // Room a wide character could not take at the start goes to the end.
+  const tail = tailRoom > 0 ? tailOf(chars.slice(Array.from(head).length), room - displayColumns(head)) : "";
+  return `${head}…${tail}${kept}`;
+}
+
+/** The columns of a name that fit `width` points at `fontSize` (wide estimate, so it rarely overflows); 24 before the width is known. */
+export function fitNameColumns(width: number, fontSize: number): number {
+  if (width <= 0) return 24;
+  return Math.max(8, Math.floor(width / (fontSize * 0.6)));
+}

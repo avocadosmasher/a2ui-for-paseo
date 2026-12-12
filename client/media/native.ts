@@ -27,7 +27,7 @@
  * recorder, expo-audio, cannot take the microphone while that engine streams).
  */
 import { Image, Platform, TurboModuleRegistry } from "react-native";
-import { IMAGE_MAX_SIDE, base64ToBytes, bytesToBase64, mimeOfName, scaledSize } from "../../shared/attachments";
+import { IMAGE_MAX_SIDE, base64ToBytes, bytesToBase64, cameraPhotoName, fileStamp, mimeOfName, scaledSize } from "../../shared/attachments";
 import { PCM_BYTES_PER_SECOND, pcmToWav } from "../../shared/pcm";
 import { assetOfPendingResult, decodeIntent, encodeIntent, leftoverCapture, type CacheEntry, type PickIntent, type RecoveredAsset } from "./pending-pick";
 import { diag, diagPickEnd, diagPickLaunch } from "../diag/camera-diag"; // DIAG
@@ -179,9 +179,12 @@ function imageSize(uri: string): Promise<{ width: number; height: number }> {
   });
 }
 
-/** A picked or recovered image as a file to upload, downscaled when large. */
-async function imageFile(asset: RecoveredAsset, fallbackName: string): Promise<PickedFile> {
-  const name = asset.fileName ?? (lastSegment(asset.uri) || fallbackName);
+/**
+ * A picked or recovered image as a file to upload, downscaled when large. A camera photo is named
+ * after the time it was taken (`cameraPhotoName`), not the picker's UUID file name.
+ */
+async function imageFile(asset: RecoveredAsset, source: "gallery" | "camera"): Promise<PickedFile> {
+  const name = source === "camera" ? cameraPhotoName(new Date()) : (asset.fileName ?? (lastSegment(asset.uri) || `image-${fileStamp(new Date())}.jpg`));
   const size = asset.width > 0 && asset.height > 0 ? { width: asset.width, height: asset.height } : await imageSize(asset.uri);
   const smaller = await downscaled(asset.uri, size.width, size.height);
   if (smaller) return loadedFile(smaller.uri, jpegName(name), "image/jpeg", { width: smaller.width, height: smaller.height });
@@ -224,7 +227,7 @@ export async function pickNativeImage(source: "gallery" | "camera", place?: Pick
   if (intent && claim && !claim(intent.id)) return null;
   if (intent) await clearIntent(intent.id);
   const asset = assetOfPendingResult(result);
-  return asset ? imageFile(asset, source === "camera" ? `photo-${stamp()}.jpg` : `image-${stamp()}.jpg`) : null;
+  return asset ? imageFile(asset, source) : null;
 }
 
 // ---------------------------------------------------------------------------------------
@@ -378,7 +381,6 @@ export async function clearIntent(id?: string): Promise<void> {
  * none (the user cancelled, or Android kept nothing and the camera wrote nothing).
  */
 export async function recoverNativePick(intent: PickIntent): Promise<PickedFile | null> {
-  const fallbackName = intent.source === "camera" ? `photo-${stamp()}.jpg` : `image-${stamp()}.jpg`;
   let asset: RecoveredAsset | null = intent.uri ? { uri: intent.uri, width: 0, height: 0 } : null;
   const picker = imagePicker();
   if (!asset && hasFunction(picker, "getPendingResultAsync")) {
@@ -392,13 +394,13 @@ export async function recoverNativePick(intent: PickIntent): Promise<PickedFile 
   if (!asset && intent.source === "camera") {
     const cache = appFolder("cacheDirectory");
     const found = cache ? leftoverCapture(await listFolder(`${cache}${PICKER_CACHE}`), intent.at) : null;
-    if (found) asset = { uri: found, width: 0, height: 0, fileName: fallbackName, mimeType: "image/jpeg" };
+    if (found) asset = { uri: found, width: 0, height: 0, mimeType: "image/jpeg" };
     if (found) diag("recover_cache_hit", { pick: intent.id }); // DIAG
   }
   if (!asset) diag("recover_none", { pick: intent.id, kept: intent.uri !== undefined }); // DIAG
   if (!asset) return null;
   if (intent.uri !== asset.uri) await writeIntent({ ...intent, uri: asset.uri });
-  return imageFile(asset, fallbackName);
+  return imageFile(asset, intent.source);
 }
 
 /** One file from the system's document picker, copied to the app's cache. Null when cancelled. */
@@ -413,12 +415,6 @@ export async function pickNativeDocument(imagesOnly: boolean): Promise<PickedFil
   return loadedFile(asset.uri, name, mimeType, { preview: mimeType.startsWith("image/") });
 }
 
-/** `2026-12-11-1530`, from the device clock, for a recording's name. */
-function stamp(): string {
-  const now = new Date();
-  const two = (value: number) => String(value).padStart(2, "0");
-  return `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}-${two(now.getHours())}${two(now.getMinutes())}${two(now.getSeconds())}`;
-}
 
 /**
  * Plays a local file through expo-audio's `AudioPlayer`: the way a phone plays a recording only
@@ -608,7 +604,7 @@ export function createNativePcmRecorder(options: { keepAudio: boolean }): PcmRec
       const wav = options.keepAudio ? pcmToWav(kept) : new Uint8Array(0);
       kept = [];
       return {
-        name: `voice-${stamp()}.wav`,
+        name: `voice-${fileStamp(new Date())}.wav`,
         mimeType: "audio/wav",
         size: wav.length,
         previewUri: null,

@@ -1,8 +1,10 @@
 /** Controls both attachment fields draw (`AttachmentInput.tsx`, `VoiceInput.tsx`): a labelled 44 pt button, a file row, a progress bar. */
+import { useState } from "react";
 import { Image, Pressable, Text, View } from "react-native";
 import type { Theme } from "../renderer/context";
 import { FONT_BODY, FONT_SMALL, MIN_TOUCH } from "../renderer/styles";
 import { SafeIcon } from "./shared";
+import { fitNameColumns, middleEllipsis } from "./attachment-logic";
 
 export function ActionButton({ icon, label, hint, onPress, theme, disabled, primary }: { icon: string; label: string; hint?: string; onPress(): void; theme: Theme; disabled?: boolean; primary?: boolean }) {
   const color = primary ? theme.colors.accentForeground : theme.colors.foreground;
@@ -75,5 +77,34 @@ export function Detail({ text, theme, danger, selectable }: { text: string; them
     <Text selectable={selectable} style={{ color: danger ? theme.colors.statusDanger : theme.colors.foregroundMuted, fontSize: FONT_SMALL, marginTop: 2 }}>
       {text}
     </Text>
+  );
+}
+
+/**
+ * A file's name on one line, cut in the middle with its extension kept (`very-long-na…ile.jpg`,
+ * `middleEllipsis`, fitted to the row's width). The whole name is the accessibility label, and a
+ * long press shows it whole (wrapped) until the next long press. The native middle ellipsis is the
+ * safety net when the estimate is too long.
+ */
+export function FileName({ name, label, theme, hint }: { name: string; label?: string; theme: Theme; hint?: string }) {
+  const [width, setWidth] = useState(0);
+  const [whole, setWhole] = useState(false);
+  const shown = whole ? name : middleEllipsis(name, fitNameColumns(width, FONT_BODY));
+  return (
+    <Pressable
+      accessibilityRole="text"
+      accessibilityLabel={label ?? name}
+      accessibilityHint={hint}
+      onLongPress={() => setWhole((current) => !current)}
+      onLayout={(event) => {
+        const next = Math.round(event.nativeEvent.layout.width);
+        setWidth((previous) => (previous === next ? previous : next));
+      }}
+      style={{ alignSelf: "stretch" }}
+    >
+      <Text numberOfLines={whole ? undefined : 1} ellipsizeMode="middle" style={{ color: theme.colors.foreground, fontSize: FONT_BODY }}>
+        {shown}
+      </Text>
+    </Pressable>
   );
 }

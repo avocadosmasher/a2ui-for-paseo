@@ -9,6 +9,7 @@ import { createWebPcmRecorder, createWebPlayer, webObjectUrl, downscaleWebImage,
 import { clearIntent, createNativePcmRecorder, createNativePlayer, writeCacheFile, nativeCapabilities, nativeExpoPlayer, nativePcmCapable, pickNativeDocument, pickNativeImage, readPickIntent, recoverNativePick, type PickPlace } from "./native";
 import { shouldRecover, type PickIntent } from "./pending-pick";
 import { diag } from "../diag/camera-diag"; // DIAG
+import { cameraPhotoName } from "../../shared/attachments";
 import { hostPlayAudio } from "../state/host-audio";
 import { playbackRoute, type PlaybackRoute } from "../state/playback";
 import { MediaError, type AudioPlayback, type MediaCapabilities, type PcmRecorder, type PickedFile } from "./types";
@@ -36,7 +37,9 @@ export async function pickFiles(source: PickSource, imagesOnly: boolean, room: n
   if (Platform.OS === "web") {
     const accept = source === "files" && !imagesOnly ? "" : "image/*";
     const picked = (await pickWebFiles(accept, { capture: source === "camera", multiple: source !== "camera" && room > 1 })) ?? [];
-    return Promise.all(picked.slice(0, Math.max(room, 0)).map(downscaleWebImage));
+    const files = await Promise.all(picked.slice(0, Math.max(room, 0)).map(downscaleWebImage));
+    // A photo the camera took is named after its time, like a phone's (`cameraPhotoName`).
+    return source === "camera" ? files.map((file) => (file.mimeType === "image/jpeg" ? { ...file, name: cameraPhotoName(new Date()) } : file)) : files;
   }
   if (source === "files") {
     const one = await pickNativeDocument(imagesOnly);
