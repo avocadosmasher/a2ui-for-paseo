@@ -96,7 +96,18 @@ describe("the StylePreview entry of the mix-in catalog", () => {
       // The colour pattern the spec's own catalog template uses; it applies to a literal string only.
       expect(withoutDescription(name), name).toEqual({ $ref: "common_types.json#/$defs/DynamicString", pattern: COLOR_PATTERN });
     }
-    expect(withoutDescription("fontWeight")).toEqual({ $ref: "common_types.json#/$defs/DynamicString", pattern: "^(regular|medium|bold)$" });
+    // A name or a CSS weight: one union like the basic catalog's Icon.name (literal branches,
+    // then a binding and a call). The names are a pattern, not an enum: the official Express
+    // compiler takes an enum anywhere in a union as the only literals and would refuse 600.
+    expect(withoutDescription("fontWeight")).toEqual({
+      oneOf: [
+        { type: "string", pattern: "^(regular|medium|bold)$" },
+        { type: "number", minimum: 100, maximum: 900 },
+        { $ref: "common_types.json#/$defs/DataBinding" },
+        { $ref: "common_types.json#/$defs/FunctionCall" },
+      ],
+    });
+    expect(String(properties.fontWeight!.description)).toContain('"regular", "medium" or "bold", or a CSS weight from 100 to 900');
     // The schema's limits for a literal are the ranges the renderer clamps a bound value to.
     for (const [name, range] of Object.entries(STYLE_PREVIEW_RANGES)) {
       expect(withoutDescription(name), name).toEqual({ $ref: "common_types.json#/$defs/DynamicNumber", minimum: range.min, maximum: range.max });
@@ -104,12 +115,24 @@ describe("the StylePreview entry of the mix-in catalog", () => {
     expect(Object.keys(STYLE_PREVIEW_RANGES).sort()).toEqual(STYLE_PROPERTIES.filter((name) => properties[name]!.$ref === "common_types.json#/$defs/DynamicNumber").sort());
   });
 
-  it("takes no CSS, style object, markup or URL: every property is a common type with at most a pattern or a range", () => {
+  it("takes no CSS, style object, markup or URL: every property is a common type, or a union of literals, a binding and a call, with at most a pattern or a range", () => {
     const properties = catalog.components.StylePreview!.properties as Record<string, Schema>;
+    const limits = ["description", "pattern", "minimum", "maximum"];
     for (const [name, schema] of Object.entries(properties)) {
       if (name === "component") continue;
-      expect(Object.keys(schema).filter((key) => !["$ref", "description", "pattern", "minimum", "maximum"].includes(key)), name).toEqual([]);
       expect(name).not.toMatch(/style|css|class|html|url|src|href/i);
+      if (!Array.isArray(schema.oneOf)) {
+        expect(Object.keys(schema).filter((key) => !["$ref", ...limits].includes(key)), name).toEqual([]);
+        continue;
+      }
+      expect(Object.keys(schema).sort(), name).toEqual(["description", "oneOf"]);
+      for (const branch of schema.oneOf as Schema[]) {
+        if (branch.$ref !== undefined) expect(["common_types.json#/$defs/DataBinding", "common_types.json#/$defs/FunctionCall"], name).toContain(branch.$ref);
+        else {
+          expect(["string", "number"], name).toContain(branch.type);
+          expect(Object.keys(branch).filter((key) => !["type", ...limits].includes(key)), name).toEqual([]);
+        }
+      }
     }
   });
 
@@ -150,6 +173,10 @@ describe("validation of a form with a StylePreview", () => {
     expect(issuesOf(create([root(["pv"]), { id: "pv", component: STYLE_PREVIEW, ...tag, child: "sample" }, sample()]))).toEqual([]);
     // The limits of each range are inside it.
     expect(issuesOf(create([root(), preview({ fontSize: 8, opacity: 0, padding: 32, borderWidth: 0 }), sample(), slider]))).toEqual([]);
+    // A weight is a name or a CSS weight from 100 to 900, bound or called like the others.
+    for (const fontWeight of ["regular", "medium", "bold", 100, 450, 600, 900, { "@path": "/w" }, { "@call": "formatString", args: { value: "${/w}" } }]) {
+      expect(issuesOf(create([root(), preview({ fontWeight }), sample(), slider], { size: 16, w: 600 })), JSON.stringify(fontWeight)).toEqual([]);
+    }
   });
 
   it("accepts a container, an input, a Question and another preview as the child", () => {
@@ -179,7 +206,14 @@ describe("validation of a form with a StylePreview", () => {
     expect(issuesOf(create([root(), preview({ padding: -1 }), sample(), slider]))).toEqual([`${at(1, "padding")}: -1 is outside the range 0 to 32`]);
     expect(issuesOf(create([root(), preview({ cornerRadius: 99 }), sample(), slider]))).toEqual([`${at(1, "cornerRadius")}: 99 is outside the range 0 to 32`]);
     expect(issuesOf(create([root(), preview({ borderWidth: 9 }), sample(), slider]))).toEqual([`${at(1, "borderWidth")}: 9 is outside the range 0 to 8`]);
-    expect(issuesOf(create([root(), preview({ fontWeight: "heavy" }), sample(), slider]))).toEqual([`${at(1, "fontWeight")}: must be one of "regular", "medium", "bold", or a {"@path": "/pointer"} binding`]);
+    const weights = 'must be one of "regular", "medium", "bold", a number from 100 to 900, or a {"@path": "/pointer"} binding';
+    for (const fontWeight of ["heavy", "Bold", "700", true, null, ["bold"], { value: 700 }]) {
+      expect(issuesOf(create([root(), preview({ fontWeight }), sample(), slider])), JSON.stringify(fontWeight)).toEqual([`${at(1, "fontWeight")}: ${weights}`]);
+    }
+    expect(issuesOf(create([root(), preview({ fontWeight: 950 }), sample(), slider]))).toEqual([`${at(1, "fontWeight")}: 950 is outside the range 100 to 900`]);
+    expect(issuesOf(create([root(), preview({ fontWeight: 50 }), sample(), slider]))).toEqual([`${at(1, "fontWeight")}: 50 is outside the range 100 to 900`]);
+    // A binding or a call is checked as anywhere else.
+    expect(issuesOf(create([root(), preview({ fontWeight: { "@call": "noSuchFunction", args: {} } }), sample(), slider])).join("\n")).toContain(`${at(1, "fontWeight")}`);
     expect(issuesOf(create([root(), preview({ fontSize: "20" }), sample(), slider])).join("\n")).toContain(`${at(1, "fontSize")}: expected a number`);
   });
 
@@ -271,6 +305,17 @@ describe("Express with a StylePreview", () => {
     const accepted = await app.renderExpress('surface("s")\nroot = StylePreview(Text("x"), color="#c00")');
     expect(accepted.isError, accepted.text).toBeFalsy();
   });
+
+  it("takes a weight as a name or a CSS weight, and refuses one outside 100 to 900 when the program is rendered", async () => {
+    const app = fakePaseo().connect();
+    for (const [index, weight] of ['"bold"', "600", "$/w"].entries()) {
+      const result = await app.renderExpress(`surface("w${index}")\n$/w = 300\nroot = StylePreview(Text("x"), fontWeight=${weight})`);
+      expect(result.isError, `${weight}: ${result.text}`).toBeFalsy();
+    }
+    const refused = await app.renderExpress('surface("t")\nroot = StylePreview(Text("x"), fontWeight=950)');
+    expect(refused.isError).toBe(true);
+    expect(refused.text).toContain("950 is outside the range 100 to 900");
+  });
 });
 
 describe("the tool description with StylePreview", () => {
@@ -283,6 +328,9 @@ describe("the tool description with StylePreview", () => {
       // Every style property is named, so the rule cannot drift from the catalog.
       for (const name of STYLE_PROPERTIES) expect(STYLE_PREVIEW_RULE[format], name).toContain(name);
       expect(STYLE_PREVIEW_RULE[format]).toContain("#RRGGBB");
+      // The weights it takes, names or CSS numbers.
+      expect(STYLE_PREVIEW_RULE[format]).toContain('fontWeight "regular", "medium", "bold" or 100 to 900');
+      expect(STYLE_PREVIEW_RULE[format]).toContain("To show a size, weight, colour or opacity as the user picks it");
     }
     expect(STYLE_PREVIEW_RULE.json).toContain('"fontSize":{"@path":"/size"}');
     expect(STYLE_PREVIEW_RULE.express).toContain("fontSize=$/size");
@@ -311,9 +359,10 @@ describe("the tool description with StylePreview", () => {
     expect(STYLE_PREVIEW_RULE.express).toContain(`StylePreview(${parameters.join(", ")})`);
   });
 
-  it("costs 437 characters per call in JSON (119 of them the fragment with the catalog id) and 373 in Express", () => {
-    expect(STYLE_PREVIEW_RULE.json.length).toBe(437);
-    expect(STYLE_PREVIEW_RULE.express.length).toBe(373);
+  it("costs 499 characters per call in JSON (119 of them the fragment with the catalog id) and 438 in Express", () => {
+    // 437 and 373 before the rule named the weights it takes (names or 100 to 900).
+    expect(STYLE_PREVIEW_RULE.json.length).toBe(499);
+    expect(STYLE_PREVIEW_RULE.express.length).toBe(438);
   });
 
   it("gives an example that is a valid form", async () => {

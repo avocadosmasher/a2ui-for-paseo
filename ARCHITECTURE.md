@@ -193,7 +193,7 @@ without edits. Express signatures follow the official positional order (a test c
 `@a2ui/agent`'s prompt generator); `weight` and `checks` are left out and checks are taught as
 trailing `?fn(...)` arguments. Both texts carry the same form-writing rules and one equivalent
 example (a test checks that they are valid and produce the same answer summary). Tests cap the
-sizes: JSON 6872 characters, Express 5973 (6243 and 5572 before `AttachmentInput` and `VoiceInput`, 5891 and 5336 before `DateRangeInput`, 5445 and 4962 before `StylePreview`); the hint is 491 characters
+sizes: JSON 6934 characters, Express 6038 (6872 and 5973 before the StylePreview rule named the weights, 6243 and 5572 before `AttachmentInput` and `VoiceInput`, 5891 and 5336 before `DateRangeInput`, 5445 and 4962 before `StylePreview`); the hint is 491 characters
 (JSON) and 493 (Express), 626 and 628 for a sub-agent.
 
 Decisions recorded here:
@@ -243,7 +243,7 @@ Decisions recorded here:
   the "@", checks on a Question, `reopen` inside `messages`) is said by the rejections (see
   "Validation").
 - **`StylePreview` is taught as one rule with its properties** (`STYLE_PREVIEW_RULE`; 437
-  characters in JSON, 373 in Express). The catalog line names it with the other two (189 -> 197
+  characters in JSON, 373 in Express; 499 and 438 since it names the weights it takes). The catalog line names it with the other two (189 -> 197
   characters), so the descriptions grew from 5445 and 4962 to 5891 (+446) and 5336 (+374). See
   "StylePreview". Not measured with models yet.
 - **`DateRangeInput` is taught as one rule with its properties** (`DATE_RANGE_RULE`; 335
@@ -761,7 +761,7 @@ caption), then nine optional style values, each a literal, a binding or a call, 
 | Property | Type | Literal accepted | Bound value | Applies to |
 | --- | --- | --- | --- | --- |
 | `fontSize` | `DynamicNumber` | 8 to 48 | clamped to 8..48 | `Text` inside |
-| `fontWeight` | `DynamicString` | `regular`, `medium`, `bold` | one of the three, else ignored | `Text` inside |
+| `fontWeight` | union (below) | `regular`, `medium`, `bold`, or a number 100 to 900 | a name, or a number (also a decimal string) clamped to 100..900, drawn as the nearest of three; else ignored | `Text` inside |
 | `color` | `DynamicString` | `#RGB`, `#RRGGBB` | the same, else ignored | `Text`, `Icon`, `Divider` lines inside |
 | `backgroundColor` | `DynamicString` | `#RGB`, `#RRGGBB` | the same, else ignored | the box |
 | `borderColor` | `DynamicString` | `#RGB`, `#RRGGBB` | the same, else ignored | the box |
@@ -785,8 +785,14 @@ reaches icons and divider lines (the spec's own catalog template gives its Text 
 
 - *Structure.* One flat `type: "object"` under `components`, `component: {const}` required,
   no root combinator, no `ComponentCommon`, listed in `anyComponent`; `child` is
-  `common_types.json#/$defs/ComponentId`; every other property is a `$ref` to
-  `DynamicString` or `DynamicNumber` (allowed external targets). `id`, `@catalogId`,
+  `common_types.json#/$defs/ComponentId`; every other property but one is a `$ref` to
+  `DynamicString` or `DynamicNumber` (allowed external targets). `fontWeight` takes a name or a
+  number, which no single Dynamic type does, so it is a `oneOf` of a string with the names'
+  pattern, a number from 100 to 900, a `DataBinding` and a `FunctionCall` (all four branches
+  exclusive; the external refs are allowed targets). That is the shape of the basic catalog's own
+  `Icon.name` (literal branches, then a binding). The names are a `pattern`, not an `enum`: the
+  official Express compiler takes an `enum` anywhere in a union as the only literals a property
+  takes and would refuse `fontWeight=600`. `id`, `@catalogId`,
   `@accessibility` and `@metadata` are not declared again. The catalog still validates against
   the official `catalog_definition.json` (`test/style-preview.test.ts`), and the official
   Express compiler and prompt generator read it (`test/express-vendor.test.ts`).
@@ -803,15 +809,20 @@ reaches icons and divider lines (the spec's own catalog template gives its Text 
 - *Data, not markup.* No property takes CSS text, a style object, a class name or markup
   (a test checks the schema for it). The renderer never passes a value through: a colour is
   rebuilt from its hex digits, a number is a finite number inside its range, a weight is one of
-  three constants (`style-preview-logic.ts`). `style`, `css` and other unknown names are
+  three constants (`style-preview-logic.ts`). A numeric weight is drawn as the nearest of 400,
+  500 and 700, with 600 (semibold) as medium so that a choice between 600 and 700 still shows a
+  difference: up to 450 regular, up to 650 medium, above that bold. `style`, `css` and other unknown names are
   rejected with the list of properties; common other spellings (`textColor`, `borderRadius`,
   `background`) name the property that is meant.
 
 **Validation** (`explain.ts`, `test/style-preview.test.ts`). `shallow` replaces a leaf common
 type by `{}`, so the limits next to the `$ref` are checked by `checkLiteralLimits`, generic for
 any catalog property written that way: `"red" is not a colour: use "#RGB" or "#RRGGBB" (e.g.
-"#3366cc"), or a {"@path": "/pointer"} binding`; `100 is outside the range 8 to 48`; `must be
-one of "regular", "medium", "bold", or a {"@path": "/pointer"} binding`. The tree helpers know
+"#3366cc"), or a {"@path": "/pointer"} binding`; `100 is outside the range 8 to 48`; for the
+weight, `must be one of "regular", "medium", "bold", a number from 100 to 900, or a {"@path":
+"/pointer"} binding` and `950 is outside the range 100 to 900` (`literalUnion` and
+`checkLiteralUnion`, generic for a `oneOf` of literals, a binding and a call; `shallow` leaves
+such a union out, so the agent gets one message instead of one per branch). The tree helpers know
 the child (`PASEO_CHILD_REFERENCE_PROPERTIES`), so dangling ids, cycles, reachability, depth,
 the expansion count and the render walk treat it like Card's and Question's; the missing-tag
 messages are the mix-in's (they name every component of the mix-in).
@@ -880,9 +891,10 @@ user's own edit of the path a value follows is not a change of the preview. The 
 `ALWAYS_FRAMED` (`frame-policy.ts`): it holds a child and tracked values of its own, so its
 review frame is always there and a change shown or acknowledged does not remount the sample.
 
-**Prompt.** `STYLE_PREVIEW_RULE`: when to use it, the properties, the colour form, where a
-ChoicePicker's choice is, and one fragment bound next to a Slider (437 characters in JSON, 373
-in Express). The ranges are left to the rejections.
+**Prompt.** `STYLE_PREVIEW_RULE`: when to use it (a size, weight, colour or opacity), the
+properties, the colour form, the weights (`"regular", "medium", "bold" or 100 to 900`), where a
+ChoicePicker's choice is, and one fragment bound next to a Slider (499 characters in JSON, 438
+in Express; 437 and 373 before the weights were named). The ranges are left to the rejections.
 
 Limits: how the sample looks (the dashed frame on Android, a 48-point Korean line, a preview in a
 Row on a narrow phone, the sample following a drag) is verified by hand on a device, like the

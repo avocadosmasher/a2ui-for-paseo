@@ -311,16 +311,19 @@ describe("prompt texts", () => {
     // (325 and 273 characters in JSON, each with a fragment that carries the catalog id; 222
     // and 177 in Express; +1 each for the line break); the catalog line names both
     // ("StylePreview and DateRangeInput" -> "StylePreview, DateRangeInput, AttachmentInput and
-    // VoiceInput", 213 -> 242): +629 and +401, 6872 and 5973 characters now.
-    expect(json.length).toBe(6872);
-    expect(express.length).toBe(5973);
+    // VoiceInput", 213 -> 242): +629 and +401, 6872 and 5973 characters then.
+    // Raised when the StylePreview rule began to name the weights it takes ("size, weight,
+    // colour or opacity"; fontWeight "regular", "medium", "bold" or 100 to 900: 437 -> 499,
+    // 373 -> 438): +62 and +65, 6934 and 6038 characters now.
+    expect(json.length).toBe(6934);
+    expect(express.length).toBe(6038);
     expect(MIX_IN_CATALOG_RULE.length).toBe(242);
     expect(OPEN_CHOICE_RULE.json.length).toBe(194);
     expect(OPEN_CHOICE_RULE.express.length).toBe(199);
     expect(QUESTION_RULE.json.length).toBe(332);
     expect(QUESTION_RULE.express.length).toBe(328);
-    expect(STYLE_PREVIEW_RULE.json.length).toBe(437);
-    expect(STYLE_PREVIEW_RULE.express.length).toBe(373);
+    expect(STYLE_PREVIEW_RULE.json.length).toBe(499);
+    expect(STYLE_PREVIEW_RULE.express.length).toBe(438);
     expect(DATE_RANGE_RULE.json.length).toBe(335);
     expect(DATE_RANGE_RULE.express.length).toBe(235);
     expect(json).toContain(`\n${MIX_IN_CATALOG_RULE}\n${OPEN_CHOICE_RULE.json}\n${QUESTION_RULE.json}\n${STYLE_PREVIEW_RULE.json}\n${DATE_RANGE_RULE.json}\n`);

@@ -5,7 +5,7 @@
   "title": "A2UI for Paseo Catalog",
   "description": "Components the A2UI for Paseo plugin draws in addition to the A2UI basic catalog. A mix-in catalog: surfaces keep the basic catalog as their default and name this one per component with @catalogId. A component of this catalog may hold components of either catalog.",
   "catalogId": "urn:a2ui-for-paseo:catalog:v1",
-  "instructions": "Use OpenChoicePicker for a choice that needs an \"other, type your own\" answer. Do not add a separate TextField for that answer: the component draws the text box itself. Use Question for a question that needs an explanation, instead of a Text before the input: the explanation goes in summary, longer background in details, the input in child. Use StylePreview to show a sample of a visual value (a size, a colour, an opacity) the user is choosing: bind its style values to the data path the input writes. Use DateRangeInput for a period (a trip, a leave) instead of two DateTimeInputs: bind start and end to two paths. Use AttachmentInput to ask for photos or files and VoiceInput to ask for a spoken answer: the renderer stores the files and the data model holds references to them, never their contents.",
+  "instructions": "Use OpenChoicePicker for a choice that needs an \"other, type your own\" answer. Do not add a separate TextField for that answer: the component draws the text box itself. Use Question for a question that needs an explanation, instead of a Text before the input: the explanation goes in summary, longer background in details, the input in child. Use StylePreview to show a sample of a visual value (a size, a weight, a colour, an opacity) the user is choosing: bind its style values to the data path the input writes. Use DateRangeInput for a period (a trip, a leave) instead of two DateTimeInputs: bind start and end to two paths. Use AttachmentInput to ask for photos or files and VoiceInput to ask for a spoken answer: the renderer stores the files and the data model holds references to them, never their contents.",
   "components": {
     "OpenChoicePicker": {
       "type": "object",
@@ -127,9 +127,24 @@
           "maximum": 48
         },
         "fontWeight": {
-          "$ref": "common_types.json#/$defs/DynamicString",
-          "description": "The font weight of Text inside: \"regular\", \"medium\" or \"bold\".",
-          "pattern": "^(regular|medium|bold)$"
+          "description": "The font weight of Text inside: \"regular\", \"medium\" or \"bold\", or a CSS weight from 100 to 900, drawn as the nearest of the three (up to 450 regular, up to 650 medium, above bold). A bound value may also be a number written as a string (a ChoicePicker writes strings); a bound number outside 100 to 900 is drawn at the nearest limit.",
+          "oneOf": [
+            {
+              "type": "string",
+              "pattern": "^(regular|medium|bold)$"
+            },
+            {
+              "type": "number",
+              "minimum": 100,
+              "maximum": 900
+            },
+            {
+              "$ref": "common_types.json#/$defs/DataBinding"
+            },
+            {
+              "$ref": "common_types.json#/$defs/FunctionCall"
+            }
+          ]
         },
         "color": {
           "$ref": "common_types.json#/$defs/DynamicString",

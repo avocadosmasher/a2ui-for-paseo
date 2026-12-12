@@ -64,7 +64,31 @@ describe("a StylePreview font weight", () => {
     expect(parseStyleWeight("regular")).toBe("400");
     expect(parseStyleWeight("medium")).toBe("500");
     expect(parseStyleWeight("bold")).toBe("700");
-    for (const value of ["Bold", "700", 700, "heavy", "", null, undefined]) expect(parseStyleWeight(value), String(value)).toBeNull();
+    for (const value of ["Bold", "heavy", "", " bold", null, undefined, true, ["bold"], { weight: 700 }]) expect(parseStyleWeight(value), String(value)).toBeNull();
+  });
+
+  it("is a CSS weight from 100 to 900, drawn as the nearest of the three: up to 450 regular, up to 650 medium, above that bold", () => {
+    const cases: [number, string][] = [
+      [100, "400"], [300, "400"], [400, "400"], [450, "400"],
+      [451, "500"], [500, "500"], [600, "500"], [650, "500"],
+      [651, "700"], [700, "700"], [800, "700"], [900, "700"],
+    ];
+    for (const [weight, drawn] of cases) expect(parseStyleWeight(weight), String(weight)).toBe(drawn);
+  });
+
+  it("takes a bound number written as a string (a ChoicePicker writes strings) and draws one outside 100 to 900 at the nearest limit", () => {
+    expect(parseStyleWeight("600")).toBe("500");
+    expect(parseStyleWeight(" 800 ")).toBe("700");
+    expect(parseStyleWeight("400")).toBe("400");
+    expect(parseStyleWeight(50)).toBe("400");
+    expect(parseStyleWeight(-1)).toBe("400");
+    expect(parseStyleWeight(1000)).toBe("700");
+    for (const value of [Number.NaN, Number.POSITIVE_INFINITY, "700px", "1e3", "0x2bc", "bold 700"]) expect(parseStyleWeight(value), String(value)).toBeNull();
+  });
+
+  it("reaches the text inside as the drawn weight", () => {
+    expect(resolvePreviewStyle({ fontWeight: 800 }, null).text).toEqual({ fontSize: null, fontWeight: "700", color: null });
+    expect(resolvePreviewStyle({ fontWeight: "600" }, null).text).toEqual({ fontSize: null, fontWeight: "500", color: null });
   });
 });
 

@@ -129,6 +129,7 @@ function absolutize(schema: unknown, uri: string): unknown {
 function shallow(schema: unknown, local: Schema): unknown {
   if (Array.isArray(schema)) return schema.map((entry) => shallow(entry, local));
   if (!isJsonObject(schema)) return schema;
+  if (literalUnion(schema, local)) return {};
   const ref = typeof schema.$ref === "string" ? schema.$ref : null;
   if (ref) {
     const name = commonRefName(ref, local);
@@ -223,6 +224,11 @@ function walk(schema: unknown, local: Schema, value: unknown, path: string, issu
     return;
   }
   if (Array.isArray(schema.allOf)) for (const part of schema.allOf) walk(part, local, value, path, issues);
+  const union = literalUnion(schema, local);
+  if (union) {
+    checkLiteralUnion(union, value, path, issues);
+    return;
+  }
   for (const keyword of ["oneOf", "anyOf"] as const) {
     const branches = schema[keyword];
     if (!Array.isArray(branches) || !isJsonObject(value)) continue;
@@ -307,6 +313,101 @@ function checkLiteralLimits(schema: Schema, value: unknown, path: string, issues
       issues.push({ path, message: `${value} is outside ${range}` });
     }
   }
+}
+
+/** What a {@link literalUnion} accepts: its literal branches, and whether a binding or a call is one. */
+interface LiteralUnion {
+  literals: Schema[];
+  binding: boolean;
+  call: boolean;
+}
+
+const LITERAL_TYPES = ["string", "number", "integer", "boolean"];
+const LITERAL_KEYWORDS = ["type", "pattern", "enum", "minimum", "maximum", "description"];
+
+/**
+ * A property that is a `oneOf` of literal types with at most a pattern, an enum or a range,
+ * and a binding and/or a call: the shape of the basic catalog's `Icon.name` without its object
+ * branch (the mix-in's `StylePreview.fontWeight`: a name or a CSS weight). Validated by
+ * `checkLiteralUnion` alone (`shallow` leaves it out), so a wrong value gets one message that
+ * lists what the property takes, not one per branch.
+ */
+function literalUnion(schema: Schema, local: Schema): LiteralUnion | null {
+  if (!Array.isArray(schema.oneOf)) return null;
+  const union: LiteralUnion = { literals: [], binding: false, call: false };
+  for (const branch of schema.oneOf) {
+    if (!isJsonObject(branch)) return null;
+    if (typeof branch.$ref === "string") {
+      const name = commonRefName(branch.$ref, local);
+      if (name === "DataBinding" && Object.keys(branch).length === 1) union.binding = true;
+      else if (name === "FunctionCall" && Object.keys(branch).length === 1) union.call = true;
+      else return null;
+      continue;
+    }
+    if (!LITERAL_TYPES.includes(String(branch.type)) || Object.keys(branch).some((key) => !LITERAL_KEYWORDS.includes(key))) return null;
+    union.literals.push(branch);
+  }
+  return union.literals.length > 0 ? union : null;
+}
+
+function literalTypeMatches(branch: Schema, value: unknown): boolean {
+  switch (branch.type) {
+    case "string":
+      return typeof value === "string";
+    case "number":
+      return typeof value === "number" && Number.isFinite(value);
+    case "integer":
+      return typeof value === "number" && Number.isInteger(value);
+    default:
+      return typeof value === "boolean";
+  }
+}
+
+function outsideRange(branch: Schema, value: number): boolean {
+  return (typeof branch.minimum === "number" && value < branch.minimum) || (typeof branch.maximum === "number" && value > branch.maximum);
+}
+
+function literalAccepted(branch: Schema, value: unknown): boolean {
+  if (!literalTypeMatches(branch, value)) return false;
+  if (Array.isArray(branch.enum) && !branch.enum.includes(value)) return false;
+  if (typeof branch.pattern === "string" && !new RegExp(branch.pattern, "u").test(String(value))) return false;
+  return typeof value !== "number" || !outsideRange(branch, value);
+}
+
+/** One branch as the rejection names it: the names a pattern or an enum lists, a type with its range. */
+function describeLiteralBranch(branch: Schema): string[] {
+  const names = Array.isArray(branch.enum) ? branch.enum.map(String) : typeof branch.pattern === "string" ? /^\^\(([\w|]+)\)\$$/.exec(branch.pattern)?.[1]?.split("|") : undefined;
+  if (names) return names.map((name) => JSON.stringify(name));
+  if (branch.type === "string") return [typeof branch.pattern === "string" ? `a string matching ${branch.pattern}` : "a string"];
+  if (branch.type === "boolean") return ["true or false"];
+  const kind = branch.type === "integer" ? "a whole number" : "a number";
+  const min = typeof branch.minimum === "number" ? branch.minimum : null;
+  const max = typeof branch.maximum === "number" ? branch.maximum : null;
+  if (min !== null && max !== null) return [`${kind} from ${min} to ${max}`];
+  if (min !== null) return [`${kind} from ${min}`];
+  return [max !== null ? `${kind} up to ${max}` : kind];
+}
+
+/**
+ * A value for a {@link literalUnion}: a binding or a call is checked as anywhere else; a
+ * number of the right type outside the range is named with the range (as `checkLiteralLimits`
+ * does); anything else is told every form the property takes.
+ */
+function checkLiteralUnion(union: LiteralUnion, value: unknown, path: string, issues: Issue[]): void {
+  if (isJsonObject(value) && PATH_KEY in value && union.binding) return checkBinding(value, path, issues);
+  if (isJsonObject(value) && CALL_KEY in value && union.call) return checkCall(value, path, issues);
+  if (union.literals.some((branch) => literalAccepted(branch, value))) return;
+  const ranged = typeof value === "number" ? union.literals.find((branch) => literalTypeMatches(branch, value) && outsideRange(branch, value)) : undefined;
+  if (ranged && typeof value === "number") {
+    const min = typeof ranged.minimum === "number" ? ranged.minimum : null;
+    const max = typeof ranged.maximum === "number" ? ranged.maximum : null;
+    const range = min !== null && max !== null ? `the range ${min} to ${max}` : min !== null ? `the range from ${min}` : `the range up to ${max}`;
+    issues.push({ path, message: `${value} is outside ${range}` });
+    return;
+  }
+  const forms = [...union.literals.flatMap(describeLiteralBranch), ...(union.binding ? [BINDING_HINT] : [])];
+  const list = forms.length > 1 ? `${forms.slice(0, -1).join(", ")}, or ${forms[forms.length - 1]}` : forms[0];
+  issues.push({ path, message: `must be ${forms.length > 1 ? "one of " : ""}${list}` });
 }
 
 const DYNAMIC_HINT = 'a literal, a {"@path": "/pointer"} binding, or a {"@call": "fn", "args": {...}} call';

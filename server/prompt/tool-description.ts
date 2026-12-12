@@ -147,15 +147,16 @@ export const QUESTION_RULE: Record<PromptFormat, string> = {
  * use it (the user is choosing something that is seen, not read: a size, a colour, an
  * opacity), that the values are data bound to the path the input writes (so the sample
  * follows the input on the device, with no call to the agent in between), the one colour
- * form the catalog takes, and where a ChoicePicker's choice is (its value is an array). One
+ * form the catalog takes, the weights it takes (a name or a CSS weight; an agent that read
+ * CSS writes 600), and where a ChoicePicker's choice is (its value is an array). One
  * fragment shows the binding next to a Slider. The ranges are left to the rejections
  * (`validation/explain.ts`): a literal outside its range is refused with the range, a bound
  * value is clamped. Express lists the positional order the official compiler uses (a test
  * compares it). The catalog id is said in `MIX_IN_CATALOG_RULE` (JSON only).
  */
 export const STYLE_PREVIEW_RULE: Record<PromptFormat, string> = {
-  json: `- To show a size, colour or opacity as the user picks it, wrap a sample in ${STYLE_PREVIEW} (child*:id, label, fontSize, fontWeight, color, backgroundColor, borderColor, borderWidth, cornerRadius, padding, opacity; colours "#RRGGBB") bound to the input's path (ChoicePicker: /path/0): {"id":"pv","component":"${STYLE_PREVIEW}","@catalogId":"${PASEO_CATALOG_ID}","child":"sample","fontSize":{"@path":"/size"}} follows a Slider on /size.`,
-  express: `- To show a size, colour or opacity as the user picks it, wrap a sample in ${STYLE_PREVIEW}(child, label?, fontSize?, fontWeight?, color?, backgroundColor?, borderColor?, borderWidth?, cornerRadius?, padding?, opacity?) with colours "#RRGGBB", bound to the input's path (ChoicePicker: $/path/0): pv = ${STYLE_PREVIEW}(sample, "Heading", fontSize=$/size) follows a Slider on $/size.`,
+  json: `- To show a size, weight, colour or opacity as the user picks it, wrap a sample in ${STYLE_PREVIEW} (child*:id, label, fontSize, fontWeight, color, backgroundColor, borderColor, borderWidth, cornerRadius, padding, opacity; colours "#RRGGBB", fontWeight "regular", "medium", "bold" or 100 to 900) bound to the input's path (ChoicePicker: /path/0): {"id":"pv","component":"${STYLE_PREVIEW}","@catalogId":"${PASEO_CATALOG_ID}","child":"sample","fontSize":{"@path":"/size"}} follows a Slider on /size.`,
+  express: `- To show a size, weight, colour or opacity as the user picks it, wrap a sample in ${STYLE_PREVIEW}(child, label?, fontSize?, fontWeight?, color?, backgroundColor?, borderColor?, borderWidth?, cornerRadius?, padding?, opacity?) with colours "#RRGGBB" and fontWeight "regular", "medium", "bold" or 100 to 900, bound to the input's path (ChoicePicker: $/path/0): pv = ${STYLE_PREVIEW}(sample, "Heading", fontSize=$/size) follows a Slider on $/size.`,
 };
 
 /**

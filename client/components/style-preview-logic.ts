@@ -58,9 +58,21 @@ export type StyleWeight = "400" | "500" | "700";
 
 const WEIGHTS: Readonly<Record<string, StyleWeight>> = { regular: "400", medium: "500", bold: "700" };
 
-/** `regular`, `medium` or `bold` as a font weight; null for anything else. */
+/** The CSS weights the catalog takes as a literal; a bound number outside is drawn at the nearest limit. */
+export const STYLE_WEIGHT_RANGE = { min: 100, max: 900 } as const satisfies StyleRange;
+
+/**
+ * `regular`, `medium` or `bold`, or a CSS weight (a number, or a decimal string as a
+ * ChoicePicker writes it), as one of the three drawn weights; null for anything else. A
+ * number is drawn as the nearest of 400, 500 and 700, with 600 (semibold) as medium so that a
+ * choice between 600 and 700 still shows a difference: up to 450 regular, up to 650 medium,
+ * above that bold.
+ */
 export function parseStyleWeight(value: unknown): StyleWeight | null {
-  return typeof value === "string" && Object.prototype.hasOwnProperty.call(WEIGHTS, value) ? WEIGHTS[value]! : null;
+  if (typeof value === "string" && Object.prototype.hasOwnProperty.call(WEIGHTS, value)) return WEIGHTS[value]!;
+  const weight = clampStyleNumber(value, STYLE_WEIGHT_RANGE);
+  if (weight === null) return null;
+  return weight <= 450 ? "400" : weight <= 650 ? "500" : "700";
 }
 
 /** The evaluated style properties of one `StylePreview`. */
