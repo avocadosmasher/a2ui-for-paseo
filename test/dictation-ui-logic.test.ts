@@ -29,7 +29,9 @@ describe("the microphone button", () => {
     expect(micButton(DICTATION_IDLE, false)).toEqual({ icon: "Mic", label: "voiceTyping.start", hint: "voiceTyping.startHint", disabled: false, action: "start" });
     expect(micButton(run({ type: "start" }), false)).toMatchObject({ icon: "Mic", disabled: true, action: "none" });
     expect(micButton(run({ type: "start" }, { type: "started" }), false)).toEqual({ icon: "Square", label: "voiceTyping.stop", hint: "voiceTyping.stopHint", disabled: false, action: "stop" });
-    expect(micButton(run({ type: "start" }, { type: "started" }, { type: "stop" }), false)).toMatchObject({ icon: "LoaderCircle", label: "voiceTyping.working", disabled: true });
+    // While the words are recognized, the button stops the waiting (a recording is kept without words).
+    expect(micButton(run({ type: "start" }, { type: "started" }, { type: "stop" }), false)).toEqual({ icon: "X", label: "voiceTyping.cancel", hint: "voiceTyping.cancelHint", disabled: false, action: "cancel" });
+    expect(micButton(run({ type: "start" }, { type: "started" }, { type: "stop" }, { type: "sent" }), false)).toMatchObject({ icon: "X", action: "cancel", disabled: false });
     expect(micButton(run({ type: "start" }, { type: "refused", problem: { reason: "failed" } }), false)).toMatchObject({ icon: "Mic", action: "start", disabled: false });
   });
 

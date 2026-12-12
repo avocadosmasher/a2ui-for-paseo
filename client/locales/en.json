@@ -335,7 +335,9 @@
     "startHint": "Speak, then press again. Your words go in at the cursor.",
     "stop": "Stop voice typing",
     "stopHint": "Your words go in once they are recognized.",
-    "working": "Recognizing what you said",
+    "cancel": "Stop waiting for the words",
+    "cancelHint": "Your words are still being recognized. Stop waiting: nothing is written into the field; a voice recording is kept without its words.",
+    "keepWithoutWords": "Keep it without the words",
     "elsewhere": "Another field is listening. Stop it first.",
     "listening": "Listening {{clock}}",
     "heard": "Listening {{clock}} · heard so far: {{text}}",
@@ -354,7 +356,8 @@
       "empty": "Nothing was recorded. {{detail}}",
       "no_transcript": "The recording was saved without its words: speech recognition failed. {{detail}}",
       "not_stored": "The recording could not be saved. {{detail}}",
-      "no_session": "This voice typing session ended before its words came back. Try again. {{detail}}"
+      "no_session": "This voice typing session ended before its words came back. Try again. {{detail}}",
+      "salvaged": "The recording is uploaded as a file, without its words. {{detail}}"
     },
     "transcript": "Transcript: {{text}}"
   },

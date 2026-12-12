@@ -137,7 +137,7 @@ describe("sending the chunks", () => {
         if (answers) return answers(seq);
         return new Promise<boolean>((resolve) => pending.push(() => resolve(true)));
       },
-      { maxBatchBytes: 4 },
+      { maxBatchBytes: 4, wait: () => Promise.resolve() },
     );
     const release = async () => {
       while (pending.length) {
@@ -191,9 +191,50 @@ describe("sending the chunks", () => {
     expect(sender.failed).not.toBeNull();
   });
 
-  it("a send that throws is a failure too", async () => {
-    const { sender } = recorder(() => Promise.reject(new Error("offline")));
+  it("a send that throws is a failure too, after three tries", async () => {
+    let tries = 0;
+    const { sender } = recorder(() => {
+      tries += 1;
+      return Promise.reject(new Error("offline"));
+    });
     sender.push(new Uint8Array([1, 2]));
     await expect(sender.drain()).rejects.toThrow("offline");
+    expect(tries).toBe(3);
+  });
+
+  it("retries a chunk that could not be sent, with a growing pause, like an upload's chunk", async () => {
+    const pauses: number[] = [];
+    let tries = 0;
+    const sent: number[] = [];
+    const sender = new ChunkSender(
+      async (seq) => {
+        tries += 1;
+        if (seq === 0 && tries < 3) throw new Error("connection lost");
+        sent.push(seq);
+        return true;
+      },
+      { maxBatchBytes: 4, wait: async (ms) => void pauses.push(ms) },
+    );
+    sender.push(new Uint8Array([1, 2]));
+    sender.push(new Uint8Array([3, 4]));
+    expect(await sender.drain()).toBe(1);
+    expect(sent).toEqual([0, 1]);
+    expect(pauses).toEqual([500, 1000]);
+  });
+
+  it("a refused chunk is not retried, and the failure is told at once with the daemon side's reason", async () => {
+    const failures: unknown[] = [];
+    let tries = 0;
+    const sender = new ChunkSender(
+      async () => {
+        tries += 1;
+        return { ok: false, reason: "no_session", detail: "gone" };
+      },
+      { maxBatchBytes: 4, wait: () => Promise.resolve(), onFail: (error) => failures.push(error.problem) },
+    );
+    sender.push(new Uint8Array([1, 2]));
+    await expect(sender.drain()).rejects.toThrow();
+    expect(tries).toBe(1);
+    expect(failures).toEqual([{ reason: "no_session", detail: "gone" }]);
   });
 });

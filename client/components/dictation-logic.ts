@@ -18,11 +18,11 @@ export function dictatable(input: { variant: "shortText" | "longText" | "number"
 }
 
 export interface MicButton {
-  icon: "Mic" | "Square" | "LoaderCircle";
+  icon: "Mic" | "Square" | "X";
   label: MessageKey;
   hint: MessageKey;
   disabled: boolean;
-  action: "start" | "stop" | "none";
+  action: "start" | "stop" | "cancel" | "none";
 }
 
 /** The button in each state; `elsewhere`: another field holds the microphone. */
@@ -32,9 +32,10 @@ export function micButton(view: DictationView, elsewhere: boolean): MicButton {
       return { icon: "Mic", label: "voiceTyping.start", hint: "voiceTyping.startHint", disabled: true, action: "none" };
     case "listening":
       return { icon: "Square", label: "voiceTyping.stop", hint: "voiceTyping.stopHint", disabled: false, action: "stop" };
+    // The words are recognized: the button stops waiting for them (the field keeps what it had).
     case "stopping":
     case "transcribing":
-      return { icon: "LoaderCircle", label: "voiceTyping.working", hint: "voiceTyping.stopHint", disabled: true, action: "none" };
+      return { icon: "X", label: "voiceTyping.cancel", hint: "voiceTyping.cancelHint", disabled: false, action: "cancel" };
     default:
       return elsewhere
         ? { icon: "Mic", label: "voiceTyping.start", hint: "voiceTyping.elsewhere", disabled: true, action: "none" }
@@ -56,6 +57,7 @@ const REASON_KEYS: Record<DictationReason, MessageKey> = {
   no_transcript: "voiceTyping.reason.no_transcript",
   not_stored: "voiceTyping.reason.not_stored",
   no_session: "voiceTyping.reason.no_session",
+  salvaged: "voiceTyping.reason.salvaged",
 };
 
 /** A reason in the app's language; `detail` is the daemon's own text (or a model id), shown as it is. */

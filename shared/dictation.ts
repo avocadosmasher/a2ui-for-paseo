@@ -40,6 +40,11 @@ export const DICTATION_REASONS = [
   "not_stored",
   /** The dictation is not known to the daemon side (it ended, or the plugin restarted). */
   "no_session",
+  /**
+   * The device's own copy of a `VoiceInput` recording is uploaded as a file, without its words:
+   * the daemon side could not store it, or the user stopped waiting for the words; `detail` says why.
+   */
+  "salvaged",
 ] as const;
 export type DictationReason = (typeof DICTATION_REASONS)[number];
 

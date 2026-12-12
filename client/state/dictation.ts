@@ -19,6 +19,13 @@
  * `start`'s to release: after every await it checks whether the session is still starting, and
  * releases what it holds when it is not.
  *
+ * A chunk that cannot be sent (after the sender's retries) ends the dictation at once, not when
+ * the user presses stop. A `VoiceInput` recording is never lost to the daemon side failing: the
+ * recorder keeps the audio (`keepAudio`), and when the daemon side cannot deliver the stored
+ * recording (a chunk or the finish refused, the dictation failed there, or the user stopped
+ * waiting for the words), the recording goes to `keep` (an upload through `attachment.*`)
+ * without its words, and the line says why (`salvaged`).
+ *
  * One dictation holds the microphone at a time (`holder`); the field it belongs to is read-only
  * while it runs, and the final text is written once (`bindWriter`): by the writer of the place
  * that started it (the large editor, at its caret) when it is drawn, else by the field's other
@@ -42,8 +49,8 @@ import {
 } from "../../shared/dictation";
 import type { DictationRpcResult } from "../../shared/protocol/dictation";
 import { DICTATION_CHUNK_BYTES, PcmChunker } from "../../shared/pcm";
-import type { PcmRecorder } from "../media/types";
-import { ChunkSender } from "./dictation-send";
+import type { PcmRecorder, RecordedAudio } from "../media/types";
+import { ChunkFailure, ChunkSender } from "./dictation-send";
 
 /** The requests, as a form's surface view binds them (`useRpc`). */
 export interface DictationTransport {
@@ -92,6 +99,13 @@ interface Session {
   recorder: PcmRecorder | null;
   /** `start` is awaiting something: it releases the recorder itself when it resumes. */
   opening: boolean;
+  /** The recorder being stopped (it is stopped once, whoever asks first), and what it handed over. */
+  stopping: Promise<RecordedAudio | null> | null;
+  audio: RecordedAudio | null;
+  /** Where a `VoiceInput` recording goes when the daemon side cannot store it (an upload). */
+  keep: ((audio: RecordedAudio) => void) | null;
+  /** The recording is being handed to `keep` (once). */
+  rescuing: boolean;
   /** The daemon side accepted the dictation; `told`: it was told to throw it away. */
   daemonOpen: boolean;
   told: boolean;
@@ -171,7 +185,15 @@ export class DictationController {
     return session && session.startedAt > 0 ? this.now() - session.startedAt : 0;
   }
 
-  async start(input: { key: string; role: DictationRole; target: DictationTarget; transport: DictationTransport; maxSeconds: number }): Promise<DictationView> {
+  async start(input: {
+    key: string;
+    role: DictationRole;
+    target: DictationTarget;
+    transport: DictationTransport;
+    maxSeconds: number;
+    /** A `VoiceInput`: where its recording goes when the daemon side cannot store it. */
+    keep?: (audio: RecordedAudio) => void;
+  }): Promise<DictationView> {
     const existing = this.sessions.get(input.key);
     if (existing && isActive(existing.view)) return existing.view;
     const session: Session = {
@@ -184,6 +206,10 @@ export class DictationController {
       view: dictationStep(DICTATION_IDLE, { type: "start" }),
       recorder: null,
       opening: false,
+      stopping: null,
+      audio: null,
+      keep: input.keep ?? null,
+      rescuing: false,
       daemonOpen: false,
       told: false,
       chunker: new PcmChunker(DICTATION_CHUNK_BYTES),
@@ -244,10 +270,13 @@ export class DictationController {
     if (!this.starting(session)) return;
     if (!started.ok) return this.step(session, { type: "refused", problem: problemOfResult(started, "failed") });
 
-    const sender = new ChunkSender(
-      (seq, bytes) => session.transport.chunk(encodeChunk(session.id, seq, bytes)).then((result) => result.ok),
-      { maxBatchBytes: MAX_BATCH_BYTES },
-    );
+    const sender = new ChunkSender((seq, bytes) => session.transport.chunk(encodeChunk(session.id, seq, bytes)), {
+      maxBatchBytes: MAX_BATCH_BYTES,
+      // Given up after its retries: end it now (a stop that is under way sees `drain` reject).
+      onFail: (error) => {
+        if (session.view.phase === "listening") void this.fail(session, error.problem);
+      },
+    });
     session.sender = sender;
     session.cleanups.push(
       recorder.onData((chunk) => {
@@ -282,15 +311,8 @@ export class DictationController {
     }
     if (session.view.phase !== "listening") return;
     this.step(session, { type: "stop" });
-    // `stop` takes the recorder: it is released by stopping it, not by `release`.
-    const recorder = session.recorder;
-    session.recorder = null;
-    try {
-      const audio = recorder ? await recorder.stop() : null;
-      session.previewUri = audio?.previewUri ?? null;
-    } catch {
-      // The audio sent so far still counts.
-    }
+    // The recorder is stopped, not cancelled: its audio counts (and a `VoiceInput` keeps it).
+    await this.stopRecorder(session);
     this.release(session);
     const sender = session.sender!;
     const rest = session.chunker.flush();
@@ -299,8 +321,7 @@ export class DictationController {
     try {
       finalSeq = await sender.drain();
     } catch (error) {
-      this.tellCancel(session);
-      this.step(session, { type: "error", problem: { reason: "daemon", detail: detailOf(error) } });
+      if (phaseOf(session) === "stopping") await this.fail(session, error instanceof ChunkFailure ? error.problem : { reason: "daemon", detail: detailOf(error) });
       return;
     }
     // Cancelled meanwhile, or ended by the daemon side.
@@ -311,17 +332,79 @@ export class DictationController {
     } catch (error) {
       finished = { ok: false, reason: "daemon", detail: detailOf(error) };
     }
-    if (!finished.ok) {
-      this.step(session, { type: "error", problem: problemOfResult(finished, "failed") });
-      return;
-    }
+    if (phaseOf(session) !== "stopping") return;
+    if (!finished.ok) return this.fail(session, problemOfResult(finished, "failed"));
     this.step(session, { type: "sent" });
   }
 
-  /** Throws the dictation away, here and on the daemon side. */
+  /** Stops the recorder once (`stop` and a rescue may both ask) and keeps what it handed over. */
+  private stopRecorder(session: Session): Promise<RecordedAudio | null> {
+    if (!session.stopping) {
+      const recorder = session.recorder;
+      session.recorder = null;
+      session.stopping = (recorder ? recorder.stop() : Promise.resolve(null)).then(
+        (audio) => {
+          session.audio = audio;
+          session.previewUri = audio?.previewUri ?? null;
+          return audio;
+        },
+        // The audio sent so far still counts.
+        () => null,
+      );
+    }
+    return session.stopping;
+  }
+
+  /**
+   * The dictation failed on the way (a chunk or the finish refused, the daemon side failed it). A
+   * `VoiceInput` recording is kept (`rescue`); typing ends with the reason, on both sides.
+   */
+  private async fail(session: Session, problem: DictationProblem): Promise<void> {
+    if (session.keep && problem.reason !== "empty") return this.rescue(session, problem);
+    this.step(session, { type: "error", problem });
+    this.release(session);
+    this.tellCancel(session);
+  }
+
+  /**
+   * Hands a `VoiceInput` recording to `keep` (an upload) when the daemon side cannot store it:
+   * the recorder is stopped if it still records, the daemon side is told to throw its part away,
+   * and the field says that the recording goes without its words (`salvaged`). An empty
+   * recording, or none, ends with the reason.
+   */
+  private async rescue(session: Session, problem: DictationProblem): Promise<void> {
+    if (session.rescuing || !isActive(session.view)) return;
+    session.rescuing = true;
+    if (session.view.phase === "listening") this.step(session, { type: "stop" });
+    const audio = await this.stopRecorder(session);
+    this.release(session);
+    this.tellCancel(session);
+    if (!isActive(session.view)) return;
+    if (!audio || audio.size === 0 || !session.keep) {
+      this.step(session, { type: "error", problem });
+      return;
+    }
+    session.delivered = true;
+    try {
+      session.keep(audio);
+    } catch (error) {
+      this.step(session, { type: "error", problem: { reason: "not_stored", detail: detailOf(error) } });
+      return;
+    }
+    // The upload shows the recording from now on (and plays it here).
+    session.previewUri = null;
+    this.step(session, { type: "final", text: "", note: { reason: "salvaged", detail: problem.detail ?? problem.reason } });
+  }
+
+  /**
+   * Throws the dictation away, here and on the daemon side. A `VoiceInput` recording that was
+   * already stopped (its words are being recognized) is kept without its words instead: the user
+   * stopped waiting for the words, not for the recording.
+   */
   async cancel(key: string): Promise<void> {
     const session = this.sessions.get(key);
     if (!session || !isActive(session.view)) return;
+    if (session.keep && (session.view.phase === "stopping" || session.view.phase === "transcribing")) return this.rescue(session, { reason: "salvaged" });
     this.step(session, { type: "cancel" });
     this.release(session);
     this.tellCancel(session);
@@ -339,6 +422,12 @@ export class DictationController {
   onSnapshot(key: string, sessionId: string, snapshot: DictationSnapshot): void {
     const session = this.sessions.get(key);
     if (!session || session.id !== sessionId) return;
+    // The daemon side failed a recording (it could not store it, it lost the dictation): the
+    // device's copy goes as an upload.
+    if (snapshot.state === "failed" && session.keep && snapshot.reason !== "empty" && (session.view.phase === "listening" || session.view.phase === "stopping" || session.view.phase === "transcribing")) {
+      void this.rescue(session, { reason: reasonOf(snapshot.reason, "failed"), ...(snapshot.detail ? { detail: snapshot.detail } : {}) });
+      return;
+    }
     const before = session.view;
     const after = fromSnapshot(before, snapshot);
     if (after === before) return;

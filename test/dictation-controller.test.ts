@@ -27,7 +27,7 @@ function deferred<T = void>() {
  * only stop or cancel closes it. `open` counts streams not closed; `releases` counts stops and
  * cancels. `gate` holds `start` until it is opened.
  */
-function fakeRecorder(options: { permission?: boolean; startError?: Error; gate?: Promise<void> } = {}) {
+function fakeRecorder(options: { permission?: boolean; startError?: Error; gate?: Promise<void>; audioSize?: number } = {}) {
   const data = new Set<(chunk: Uint8Array) => void>();
   const interrupted = new Set<() => void>();
   const state = { started: false, stopped: false, cancelled: false, open: 0, releases: 0 };
@@ -48,7 +48,8 @@ function fakeRecorder(options: { permission?: boolean; startError?: Error; gate?
       state.stopped = true;
       state.open = 0;
       state.releases += 1;
-      return { name: "voice.wav", mimeType: "audio/wav", size: 0, previewUri: "blob:preview", durationMs: 1000, read: async () => new Uint8Array(0) };
+      const size = options.audioSize ?? 0;
+      return { name: "voice.wav", mimeType: "audio/wav", size, previewUri: "blob:preview", durationMs: 1000, read: async () => new Uint8Array(size) };
     },
     cancel: async () => {
       state.cancelled = true;
@@ -73,7 +74,9 @@ function fakeRecorder(options: { permission?: boolean; startError?: Error; gate?
   };
 }
 
-function fakeTransport(options: { start?: { ok: boolean; reason?: string; detail?: string }; startGate?: Promise<void> } = {}) {
+function fakeTransport(
+  options: { start?: { ok: boolean; reason?: string; detail?: string }; startGate?: Promise<void>; chunk?: () => Promise<{ ok: boolean; reason?: string; detail?: string }>; finish?: { ok: boolean; reason?: string } } = {},
+) {
   const calls: { name: string; input: unknown }[] = [];
   const chunks: { id: string; index: number; size: number }[] = [];
   const transport: DictationTransport = {
@@ -86,11 +89,11 @@ function fakeTransport(options: { start?: { ok: boolean; reason?: string; detail
     chunk: async (bytes) => {
       const frame = decodeChunk(bytes)!;
       chunks.push({ id: frame.id, index: frame.index, size: frame.payload.length });
-      return { ok: true };
+      return options.chunk ? options.chunk() : { ok: true };
     },
     finish: async (input) => {
       calls.push({ name: "finish", input });
-      return { ok: true };
+      return options.finish ?? { ok: true };
     },
     cancel: async (input) => {
       calls.push({ name: "cancel", input });
@@ -388,5 +391,108 @@ describe("a VoiceInput recording", () => {
     const ref: AttachmentRef = { id: "0123456789abcdef01234567", name: "voice.wav", mimeType: "audio/wav", size: 44, kind: "audio", durationMs: 1000, transcript: "hi" };
     controller.onSnapshot("memo", id, { state: "done", text: "hi", ref });
     expect(adopted).toEqual([{ key: "memo", ref, preview: "blob:preview" }]);
+  });
+});
+
+describe("a chunk that cannot be sent", () => {
+  const VOICE: DictationTarget = { kind: "voice", agentId: "a", surfaceId: "s", componentId: "memo", maxSeconds: 60 };
+
+  function voiceSetup(transportOptions: Parameters<typeof fakeTransport>[0]) {
+    const t = setup({ audioSize: 64_044 });
+    const kept: RecordedAudio[] = [];
+    const { transport, calls } = fakeTransport(transportOptions);
+    const start = () => t.controller.start({ key: "memo", role: "voice", target: VOICE, transport, maxSeconds: 60, keep: (audio) => kept.push(audio) });
+    return { ...t, kept, calls, start };
+  }
+
+  it("ends a dictation into a text field at once, says why, and lets go of the microphone", async () => {
+    const t = setup();
+    const { transport, calls } = fakeTransport({ chunk: async () => ({ ok: false, reason: "no_session" }) });
+    await t.controller.start({ key: "f", role: "inline", target: TEXT, transport, maxSeconds: 300 });
+    t.mic.speak(8000);
+    await flush();
+    // Without pressing stop.
+    expect(t.controller.viewOf("f")).toMatchObject({ phase: "failed", problem: { reason: "no_session" } });
+    expect(t.mic.state).toMatchObject({ open: 0, releases: 1 });
+    expect(t.controller.holder()).toBeNull();
+    expect(calls.map((call) => call.name)).toEqual(["start", "cancel"]);
+  });
+
+  it("keeps a VoiceInput recording: it stops and is uploaded as a file, without its words", async () => {
+    const t = voiceSetup({ chunk: async () => ({ ok: false, reason: "failed", detail: "Chunk 0 was refused." }) });
+    await t.start();
+    t.mic.speak(8000);
+    await flush();
+    await flush();
+    expect(t.mic.state).toMatchObject({ stopped: true, cancelled: false, open: 0, releases: 1 });
+    expect(t.kept).toHaveLength(1);
+    expect(t.kept[0]!.size).toBe(64_044);
+    expect(t.controller.viewOf("memo")).toMatchObject({ phase: "done", note: { reason: "salvaged", detail: "Chunk 0 was refused." } });
+    expect(t.calls.map((call) => call.name)).toEqual(["start", "cancel"]);
+  });
+
+  it("keeps it when the finish is refused, or the daemon side fails it after the stop", async () => {
+    const refused = voiceSetup({ finish: { ok: false, reason: "no_session" } });
+    await refused.start();
+    await refused.controller.stop("memo");
+    await flush();
+    expect(refused.kept).toHaveLength(1);
+    expect(refused.controller.viewOf("memo")).toMatchObject({ phase: "done", note: { reason: "salvaged" } });
+
+    const failed = voiceSetup({});
+    await failed.start();
+    const id = failed.controller.sessionIdOf("memo")!;
+    await failed.controller.stop("memo");
+    failed.controller.onSnapshot("memo", id, { state: "failed", text: "", reason: "not_stored", detail: "disk full" });
+    await flush();
+    expect(failed.kept).toHaveLength(1);
+    expect(failed.controller.viewOf("memo")).toMatchObject({ phase: "done", note: { reason: "salvaged", detail: "disk full" } });
+  });
+
+  it("keeps it when the daemon side ends it while it records", async () => {
+    const t = voiceSetup({});
+    await t.start();
+    const id = t.controller.sessionIdOf("memo")!;
+    t.controller.onSnapshot("memo", id, { state: "failed", text: "", reason: "no_session" });
+    await flush();
+    expect(t.mic.state).toMatchObject({ stopped: true, cancelled: false, releases: 1 });
+    expect(t.kept).toHaveLength(1);
+  });
+
+  it("does not upload a recording that is empty", async () => {
+    const t = setup({ audioSize: 0 });
+    const kept: RecordedAudio[] = [];
+    const { transport } = fakeTransport({ finish: { ok: false, reason: "no_session" } });
+    await t.controller.start({ key: "memo", role: "voice", target: VOICE, transport, maxSeconds: 60, keep: (audio) => kept.push(audio) });
+    await t.controller.stop("memo");
+    await flush();
+    expect(kept).toEqual([]);
+    expect(t.controller.viewOf("memo")).toMatchObject({ phase: "failed", problem: { reason: "no_session" } });
+  });
+});
+
+describe("cancelling while the words are recognized", () => {
+  it("a text field's dictation is thrown away on both sides", async () => {
+    const t = setup();
+    const { transport, calls } = fakeTransport();
+    await t.controller.start({ key: "f", role: "inline", target: TEXT, transport, maxSeconds: 300 });
+    await t.controller.stop("f");
+    expect(t.controller.viewOf("f").phase).toBe("transcribing");
+    await t.controller.cancel("f");
+    expect(t.controller.viewOf("f").phase).toBe("cancelled");
+    expect(calls.map((call) => call.name)).toEqual(["start", "finish", "cancel"]);
+    expect(t.mic.state.releases).toBe(1);
+  });
+
+  it("a VoiceInput recording is kept, without its words", async () => {
+    const t = setup({ audioSize: 3244 });
+    const kept: RecordedAudio[] = [];
+    const { transport } = fakeTransport();
+    const target: DictationTarget = { kind: "voice", agentId: "a", surfaceId: "s", componentId: "memo", maxSeconds: 60 };
+    await t.controller.start({ key: "memo", role: "voice", target, transport, maxSeconds: 60, keep: (audio) => kept.push(audio) });
+    await t.controller.stop("memo");
+    await t.controller.cancel("memo");
+    expect(kept).toHaveLength(1);
+    expect(t.controller.viewOf("memo")).toMatchObject({ phase: "done", note: { reason: "salvaged" } });
   });
 });

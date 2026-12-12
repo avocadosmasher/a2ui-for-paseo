@@ -2,8 +2,8 @@
  * Voice typing in a field (renderer behaviour, not a catalog component: the A2UI data and the
  * component definitions are untouched; the field still writes one string with `setValue`).
  *
- * - `MicButton`: 44 pt, "Mic" to start, "Square" to stop, a spinner while the words are
- *   recognized; off while another field holds the microphone.
+ * - `MicButton`: 44 pt, "Mic" to start, "Square" to stop, "X" to stop waiting while the words
+ *   are recognized; off while another field holds the microphone.
  * - `DictationLine`: the line under the field: the clock and what was heard so far, the
  *   recognizing, or why it failed (`./dictation-logic.ts`).
  * - `DictationListener`: the subscription to the daemon side's snapshots while a dictation of
@@ -61,6 +61,7 @@ export function MicButton({ fieldKey, name, role, target = { kind: "text" }, max
     if (!transport) return;
     if (button.action === "start") void dictation.start({ key: fieldKey, role, target, transport, maxSeconds });
     else if (button.action === "stop") void dictation.stop(fieldKey);
+    else if (button.action === "cancel") void dictation.cancel(fieldKey);
   };
   const listening = view.phase === "listening";
   return (

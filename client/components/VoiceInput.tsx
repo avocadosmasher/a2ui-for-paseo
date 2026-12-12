@@ -16,7 +16,9 @@
  * with its transcript (no upload afterwards); the reference it hands back carries `transcript`
  * and goes into the field like a finished upload. When voice typing cannot start (Paseo's
  * dictation off, its model missing, the daemon unreachable), the field says why and records the
- * file as before, without a transcript. */
+ * file as before, without a transcript. When it fails on the way (a chunk or the finish refused,
+ * the daemon side could not store it), or the user stops waiting for the words, the device's own
+ * copy of the recording is uploaded like a file recording (`keep`), without its words. */
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { AppState, Text, View } from "react-native";
 import { attachmentJson, formatDuration, readAttachmentRef, voiceRefusal, voiceSeconds } from "../../shared/attachments";
@@ -149,6 +151,8 @@ export function VoiceInputComponent({ def, scope, a11y }: ComponentProps) {
         target: { kind: "voice", agentId, surfaceId, componentId: def.id, maxSeconds },
         transport: voiceTyping.transport,
         maxSeconds,
+        // The daemon side could not store it: the device's copy goes as an upload (outside React).
+        keep: (audio) => void uploads.start(destination, audio, "audio", audio.durationMs),
       });
       if (view.phase !== "failed" || !view.problem || !mounted.current) return;
       // The microphone itself failed: the file recorder would fail the same way (the line says why).
@@ -277,6 +281,11 @@ export function VoiceInputComponent({ def, scope, a11y }: ComponentProps) {
           <Text selectable={selectable} accessibilityLiveRegion="polite" style={{ color: theme.colors.statusDanger, fontSize: FONT_BODY, fontVariant: ["tabular-nums"] }}>
             {t("voice.clock", { clock: recordingClock(elapsed, maxSeconds) })}
           </Text>
+        </View>
+      ) : spoken.view.phase === "stopping" || spoken.view.phase === "transcribing" ? (
+        // The words are being recognized: the recording can be kept without them.
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+          <ActionButton icon="X" label={t("voiceTyping.keepWithoutWords")} onPress={() => void dictation.cancel(fieldKey)} theme={theme} />
         </View>
       ) : (
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
