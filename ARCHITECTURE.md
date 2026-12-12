@@ -80,8 +80,8 @@ agent ──a2ui_render({messages} | {express})──▶ server/tool/render-tool
 | `client/locales/`, `client/messages.ts`, `client/message.ts` | The translations (`en.json`, `ko.json`), the one module that registers them with Paseo (`defineTranslations`, `useT`), and the `Message` type (key + values) that pure modules return in place of a sentence | shared core |
 | `client/components/` | One file per catalog component + `registry.ts` (a renderer table per catalog; `catalog-dispatch.ts` decides which catalog a component is looked up in); unknown types render `Placeholder.tsx`; `text-field-logic.ts` holds every decision of `TextField` and its large editor as pure functions, `open-choice-logic.ts` those of `OpenChoicePicker`, `question-logic.ts` those of `Question` (what is folded, when an input's label is drawn), `date-range-logic.ts` those of `DateRangeInput` (the two-tap selection, disabled days, its texts); `calendar.tsx` (the field, buttons, month header and day grid both date pickers draw); `check-text.ts` (what a failing check says), `datetime-text.ts` (dates and times of the plugin's own UI) | **B-1** |
 | `client/renderer/` | Row renderers, surface view, `Node` (dispatch, accessibility, error boundary), child lists; `frame-policy.ts` (which components are always framed); `ReviewFrame` (changes and conflicts around any component; `change-mark.ts` decides how a changed value is marked), `ReviewPanel` (acknowledge control, every unresolved conflict, with its choices when its field does not show them, change history) with `NoticeQuote` (the whole text of a removed edit, to copy; its decisions are in `notice-quote.ts`); `FieldEditor` (the large text editor, one per form) | shared core / **B-2** |
-| `client/state/` | `useSurfaceSession` (submit/unlock/acknowledge/resolve calls); `outbox.ts` (unsaved edits per surface, outside React: debounced save, ordered requests, retry, flush); `save-policy.ts` (what a rejection means for the edits); `rpc-message.ts` (the message for a refused request, from its code); `seen.ts` (reporting a form as drawn); `review.ts` reads what needs review from the row; `inline-conflicts.ts` + `useDrawnConflicts.ts` (which conflicts show their choices next to their field, per form); `useFieldEditor.ts` + `editor-memory.ts` (which field the large editor is open on); `other-text-memory.ts` (the text of a deselected free-text row of an `OpenChoicePicker`, kept on the device only); `capacity.ts` (the "almost full" notice); `uploads.ts` (uploads of attachment fields, outside React, and the thumbnails this device picked; the registry of the app session in `uploads-instance.ts`) | **B-2** |
-| `client/media/` | The device side of attachment fields: `types.ts` (picked file, recorder, player, capabilities), `sources.ts` (one API, the platform chosen at run time), `native.ts` (iOS and Android through the app's Expo modules, undocumented, see "AttachmentInput and VoiceInput"; the raw-audio recorder of voice typing through `ExpoTwoWayAudio`, see "Voice typing"); the web side is in `client/web.ts` | **B-1** |
+| `client/state/` | `useSurfaceSession` (submit/unlock/acknowledge/resolve calls); `outbox.ts` (unsaved edits per surface, outside React: debounced save, ordered requests, retry, flush); `save-policy.ts` (what a rejection means for the edits); `rpc-message.ts` (the message for a refused request, from its code); `seen.ts` (reporting a form as drawn); `review.ts` reads what needs review from the row; `inline-conflicts.ts` + `useDrawnConflicts.ts` (which conflicts show their choices next to their field, per form); `useFieldEditor.ts` + `editor-memory.ts` (which field the large editor is open on); `other-text-memory.ts` (the text of a deselected free-text row of an `OpenChoicePicker`, kept on the device only); `capacity.ts` (the "almost full" notice); `uploads.ts` (uploads of attachment fields, outside React, the thumbnails this device picked, files recovered for a field after the app was ended, and held file recordings; the registry of the app session in `uploads-instance.ts`); `previews.ts` (thumbnails fetched from the daemon); `dictation.ts` (voice typing on the device, held recordings) | **B-2** |
+| `client/media/` | The device side of attachment fields: `types.ts` (picked file, recorder, player, capabilities), `sources.ts` (one API, the platform chosen at run time), `native.ts` (iOS and Android through the app's Expo modules, undocumented, see "AttachmentInput and VoiceInput"; the raw-audio recorder of voice typing through `ExpoTwoWayAudio`, see "Voice typing"), `pending-pick.ts` (a pick the app was ended during: the field written down, the result recovered); the web side is in `client/web.ts` | **B-1** |
 | `client/transform.ts` | Hides the raw tool-call row of the render tool | shared core |
 | `server/surfaces/` | Store (per-agent queue + rebuild), drafts, submit/lock/unlock, timeline sync (`commitRecord`: row first, then memory); `changes.ts` (plans agent updates and user edits with change tracking, as copies), `review.ts` (seen, acknowledge, resolve conflict) | **B-2** |
 | `server/dictation/` | Voice typing on the daemon side: `rpc.ts` (the setting, the requests, the subscription), `sessions.ts` (one dictation per id, chunks forwarded in order, snapshots, a `VoiceInput` recording kept and saved), `recordings.ts` (the recording as WAV with its transcript in the attachment store), `engine.ts` (what a recognizer must offer), `daemon-link.ts` (Paseo's dictation through Paseo's internal daemon client: the one undocumented dependency, isolated here), `host-require.d.ts` | shared core |
@@ -1113,8 +1113,45 @@ The phone path is undocumented: plugin code reaches the app's own Expo modules t
 Every module and function is feature-detected and every call wrapped; a failure says what went
 wrong in the field. The recorder is a small interface (`VoiceRecorder`: permission, start,
 elapsed, stop, cancel, and `onData` for raw audio); voice typing adds a raw-audio backend of it
-(`PcmRecorder`, see "Voice typing"). A recording stops when the app goes to the background, and is
-kept; the file recorder and Paseo's composer dictation are not otherwise coordinated.
+(`PcmRecorder`, see "Voice typing"). A recording interrupted (the app going to the background, the
+`VoiceInput` no longer drawn) stops at once and is held, never put in by itself (see "Held
+recordings" under "Voice typing"); the file recorder and Paseo's composer dictation are not
+otherwise coordinated.
+
+**A pick the app was ended during** (`client/media/pending-pick.ts`, `test/pending-pick.test.ts`).
+On the owner's phone (Samsung, Android 16, Paseo 0.21.1) a photo taken with the camera was not
+added, and the thumbnails of the images already attached were gone after it. Both need the
+plugin's JavaScript to have started again: the thumbnails lived in module memory, which a field
+drawn again, a reconnect or an unchanged plugin bundle keep (Paseo's registry keeps an installed
+plugin whose bundle is the same, `installCatalog` in `packages/app/src/plugins/registry.ts`). The
+camera is another app; while it is in front Android may end Paseo's process, and the promise of
+`launchCameraAsync` goes with it (inferred: the phone's logs were not read). expo-image-picker
+keeps the result of a pick whose launching activity was destroyed for `getPendingResultAsync`
+(`handleResultUponActivityDestruction` in `ImagePickerModule.kt`, 57.0.20; Paseo's own composer
+calls it before its library picker), but its registry saves what it needs only in `onHostDestroy`
+(`AppContextActivityResultRegistry.persistInstanceState`, expo-modules-core 57.0.23), which a
+process ended for memory never reaches. The camera has still written the photo into the file the
+picker made for it, `<cache>/ImagePicker/<uuid>.jpeg` (`launchCameraAsync` deletes it in a
+`finally` that never ran). So:
+
+- before the photo library or the camera opens, the field the pick is for (form, component, data
+  path, source, time, a random id) is written to `a2ui-for-paseo-pending-pick.json` in the app's
+  document folder, and deleted when the pick answers;
+- when an attachment field is drawn, and 10.5 s after the app comes back, the device reads it and
+  takes the result Android kept, else (camera) the newest non-empty JPEG of the picker's cache
+  folder written since the camera opened (`leftoverCapture`); the file's URI is written into the
+  intent, so a second restart before the field took it still finds it;
+- the file waits in the upload registry for that field (`offer`), which uploads it with the same
+  checks as a pick there and then deletes the intent;
+- a recovery never runs while this session's own pick waits for its answer, unless the app has
+  been back for 10 s without one (`ORPHANED_PICK_MS`: Android made the activity again and dropped
+  it); whichever gets the file first takes the pick (`claim`), so it is never added twice.
+
+Only the photo library and the camera (expo-image-picker); the document picker has no such API.
+The file system calls (`FileSystemFile.write`/`text`/`delete`, `FileSystemDirectory.listAsRecords`,
+the `documentDirectory` and `cacheDirectory` constants, expo-file-system 57.0.7) and
+`getPendingResultAsync` are written to the versions Paseo 0.21.1 pins and feature-detected; not
+verified on a device.
 
 **Transport.** A plugin RPC carries binary data only as its whole input (a top-level
 `Uint8Array`), and the relay caps a frame at 32 MiB (Android closes a send over 16 MiB). So a
@@ -1165,9 +1202,20 @@ empty at that moment (`rmdir`), so an upload that began in it meanwhile is never
 Files never leave the daemon's machine
 except to the agent's model provider, as image blocks of the answer, and only images; everything
 else is a path the agent opens on that machine with its own tools. The device keeps a thumbnail
-or a recording it made in memory for the app session only (`uploads.ts`), so other devices see a
-name and a size; it lets go of one (a browser's object URL is revoked) when its upload or its
-file is removed, and of the original of a downscaled image.
+or a recording it made in memory for the app session only (`uploads.ts`); it lets go of one (a
+browser's object URL is revoked) when its upload or its file is removed, and of the original of a
+downscaled image.
+
+**Thumbnails from the daemon** (`attachment.preview`, `client/state/previews.ts`,
+`test/attachment-previews.test.ts`). A thumbnail must not depend on that memory: an image field
+asks the daemon for every image of its value that has no preview here, once per image and app
+session, and keeps the answer as a data URI. The daemon hands back only an id its store gave for
+this agent and form (`lookup`), only bytes that are an image (`sniffImageType`), and only up to
+1.5 MB (`PREVIEW_MAX_BYTES`): a device downscales a photo to 2000 px before uploading it, so a
+photo fits; a larger image (an original from the file picker) keeps its icon. The plugin has no
+image decoder on the daemon (Paseo's own `@silvia-odwyer/photon-node` is not reachable in a way
+the plugin could rely on), so the daemon does not make a smaller copy. So a thumbnail shows after
+the field is drawn again, after the app started again, and on every other device.
 
 A recording's length: for a WAV file the daemon reads it from the file's bytes (`wavDurationMs`;
 the device's number is ignored), as for a recording voice typing saved; an `.m4a` or `.webm`
@@ -1203,8 +1251,8 @@ their ranges and an unknown `accept`; other spellings name what is meant (`maxFi
 `mimeTypes`, `maxDuration`, ...). The media check sees the bound path as written by the user, so
 an Image URL built from a file name is refused.
 
-Limits: the pickers, the camera, the recorder, the thumbnails and playback are verified by hand on
-a device; on a phone one file per pick; the browser cancel event is not reported everywhere (the
+Limits: the pickers, the camera, the recorder, the thumbnails, the recovery of a lost pick and
+playback are verified by hand on a device; on a phone one file per pick; the browser cancel event is not reported everywhere (the
 dialog then simply closes); a removed file is deleted from the daemon at once even if the removal
 is later undone by a conflict choice (the submit then says the file is gone).
 
@@ -1232,7 +1280,8 @@ device: PcmRecorder (16 kHz 16-bit mono PCM)
    │  desktop app, browsers: getUserMedia + Web Audio, resampled to 16 kHz (Pcm16Resampler)
    │  PcmChunker: 250 ms chunks; ChunkSender: one request at a time, in order, a backlog joined
    ▼
-RPC dictation.start {sessionId, target} ─ dictation.chunk (binary, encodeChunk(id, seq)) ─ dictation.finish {finalSeq}
+RPC dictation.start {sessionId, target} ─ dictation.chunk (binary, encodeChunk(id, seq)) ─ dictation.finish {finalSeq, hold?}
+    (held: dictation.resolve {sessionId, use} ─ dictation.held {agentId, surfaceId})
    ▼
 plugin server: server/dictation/sessions.ts ── server/dictation/daemon-link.ts
    │  its own session on the daemon, as Paseo's CLI opens one:
@@ -1242,7 +1291,7 @@ plugin server: server/dictation/sessions.ts ── server/dictation/daemon-link.
 Paseo daemon: dictation_stream_* → the speech engine chosen in Paseo's settings
    │  _partial (per closed segment, about every 15 s) and _final
    ▼
-subscription dictation.events {sessionId}: whole snapshots {state, text, ref?, reason?, detail?}
+subscription dictation.events {sessionId}: whole snapshots {state, text, ref?, reason?, detail?, durationMs?}
 ```
 
 - A device starts a dictation with an id it chose (24 hex digits). The daemon side refuses
@@ -1258,11 +1307,13 @@ subscription dictation.events {sessionId}: whole snapshots {state, text, ref?, r
   words meet (none in Chinese or Japanese) and keeps a `shortText` on one line. Partial text is
   shown under the field, never written into it, so drafts and conflicts see one edit.
 - Where: the web's inline `shortText`/`longText` field and free-text row (a button left of the
-  expand button); on every platform the large editor (beside the dock's input, under the page's
-  and the dialog's). On a phone the inline field stays a press target (the phone input rule).
+  expand button); on every platform the large editor, always immediately left of "Done" and
+  centred on it (`MicAndDone`): in the dock's input row, in the page's header bar (also on the
+  page the card expands to), in the dialog's footer. On a phone the inline field stays a press
+  target (the phone input rule).
 - Snapshots are whole, so a device that subscribes again (a reconnect, a field drawn again) gets
-  the latest. The daemon side stops a dictation whose device is silent for a minute, keeps a
-  result for ten, and drops audio beyond the dictation's length plus 2 s: 300 s in a text field,
+  the latest. The daemon side holds a dictation whose device is silent for a minute after it sent
+  audio (see "Held recordings"; one that sent none ends), keeps a result for ten, and drops audio beyond the dictation's length plus 2 s: 300 s in a text field,
   and for a `VoiceInput` the form's own `maxSeconds`, read by the daemon side (the device's
   number is ignored; the saved WAV is cut to it). A request has a 30 s limit (Paseo's plugin
   runtime), so `finish` answers at once and the text follows on the subscription. A recognizer
@@ -1291,8 +1342,56 @@ subscription dictation.events {sessionId}: whole snapshots {state, text, ref?, r
   composer is dictating), starts with `startDictation`, and when done stops the capture
   (`toggleRecording(false)`) and hands the audio session back (`releaseAudioSession`). It never
   calls `tearDown`: the app counts its own holders and frees the engine when the last lets go;
-  freeing it here could pull it from under the composer. A dictation stops when the app goes to
-  the background, and when the engine stops recording without being asked (`onRecordingChange`).
+  freeing it here could pull it from under the composer. A dictation is interrupted (held) when
+  the app goes to the background, and when the engine stops recording without being asked
+  (`onRecordingChange`).
+- Empty words are said, never shown as nothing: a text dictation whose words came back empty
+  writes nothing and says "(no speech recognised)" under the field (`no_speech`); a recording
+  with an empty transcript shows "Transcript: (no speech recognised)" (`transcriptLine`), and the
+  agent reads `transcript: (no speech recognised: speech recognition heard no words in this
+  recording)` instead of `transcript: ""` (`NO_SPEECH`, `shared/action/summary.ts`). The 3 s
+  recording of the phone test that came back `""` (Parakeet v2) holds no speech: its stored WAV
+  peaks at 410 of 32767 and stays at about -50 dBFS from start to end, flat, with no envelope of
+  speech, so the empty transcript was right for that audio (whether the owner spoke and the
+  microphone did not hear it is not known). Paseo skips the final commit of a tail whose peak is
+  under 300 (`DICTATION_SILENCE_PEAK_THRESHOLD`); this one was over it and was committed, and the
+  model heard no words. A risk read in Paseo's code, not seen: its Parakeet session's `commit`
+  takes the last partial text while a decode may still run (`maybeDecode(true)` returns at once
+  when `decoding`), so the last few hundred milliseconds of a recording could be missed.
+
+**Held recordings** (`test/held-recordings.test.ts`). A recording interrupted is held, never put
+in by itself. Every interruption ends in this one outcome: the editor's card or page closing
+("Done", a tap on the dimmed chat, Android's back, the keyboard closing the card, the form going
+away: `FieldEditor` interrupts the dictation started in it), the inline field or the `VoiceInput`
+no longer drawn (`InlineDictation`, the VoiceInput's unmount), the app going to the background,
+and the phone's audio engine taken away. The recorder stops at once (its audio counts), the rest
+of the audio goes out, and `dictation.finish` asks the daemon side to `hold` it (the device shows
+`holding`). The daemon side recognizes what it got as usual (a `VoiceInput` recording is saved as
+a file the form does not hold yet) and keeps it as `held` instead of handing it over; a device
+that went silent mid-recording (the app ended, the connection lost) is held the same way. The
+audio is safe on the daemon, not in the device's memory.
+
+- The field says so ("Recording on hold (0:12): it was interrupted. Nothing was put in yet."). On
+  a phone the inline field says to tap it; the card that opens, the page, the dialog, a web field
+  and the `VoiceInput` offer three choices (`heldChoices`): Use it (a text field gets the words
+  heard so far at the cursor, through the same writers as a finished dictation; a `VoiceInput`
+  keeps the recording so far, with its transcript, as its answer), Record again (the held one is
+  thrown away first), Discard. `dictation.resolve` tells the daemon side; discarding deletes a
+  stored recording. While a recording is held its field's microphone waits, and no new dictation
+  starts over it.
+- The daemon side keeps a held dictation for a day (`DICTATION_HELD_MS`) and lists the held
+  dictations of a form by the field each was for (`dictation.held`; the device names the field in
+  `target.place`), so a device that started again (the app was ended meanwhile) shows them on
+  their fields (`useRestoreHeld`, `restoreHeld`). Plugin memory: a restart of the plugin or the
+  daemon loses a held text dictation; a held `VoiceInput` recording stays on disk as an
+  unsubmitted file (deleted after 7 days).
+- A file recording (voice typing off or not available) interrupted is uploaded and held by the
+  upload registry (`start(..., { hold: true })`, `heldOf`, `useHeld`, `discardHeld`) with the same
+  three choices; that one is held in the device's memory, so it survives the field being drawn
+  again but not the app being ended (the file stays on the daemon as an unsubmitted upload).
+- Stopping with the button or at `maxSeconds` is not an interruption: the words go in as before.
+  A failure on the way to holding a `VoiceInput` recording keeps it the way any failure does (the
+  device's copy is uploaded into the field, `salvaged`).
 
 **VoiceInput.** With voice typing available, a recording is made by the raw-audio recorder through
 the same controller (`target: voice`). The daemon side keeps the chunks it forwards and, at the
@@ -1348,7 +1447,7 @@ Dolphin, downloaded there. The local models detect the language themselves.
 Tests: `test/pcm.test.ts`, `test/dictation-logic.test.ts`, `test/dictation-ui-logic.test.ts`,
 `test/dictation-controller.test.ts`, `test/dictation-server.test.ts`, `test/dictation-limits.test.ts`,
 `test/recorders.test.ts` (the recorders let go of what they hold, also before `start`; the phone's
-hands the shared audio session back only if it took it). The microphone on each
+hands the shared audio session back only if it took it), `test/held-recordings.test.ts`. The microphone on each
 device, the button's place and the editor's caret are verified by hand.
 
 ## Agent updates on a form in use
@@ -1673,8 +1772,9 @@ form's editor (`editorContainerFor`): every variant and the free-text row the do
 (`EditorDock`), the full-screen page only from an expand button. The dock is a transparent React
 Native `Modal` that fades in over the dimmed chat (50 % black: the host moves the chat and its
 composer up with the keyboard behind it), with a card on the keyboard's top edge holding the
-field's name (one line), the input with the field's keyboard (`editorKeyboard`) and "Done",
-and the check messages and counter. The input is one line, except for a `longText`
+field's name (one line), the input with the field's keyboard (`editorKeyboard`), the microphone
+when voice typing is on and "Done" (the two as one group, the microphone immediately left of
+"Done" and centred on it), and the check messages and counter. The input is one line, except for a `longText`
 (`dockMultiline`): it grows with its text from one line up to at most 6 lines, fewer where the
 card would cover more than about half of the room above the keyboard (`dockInputBounds`: window
 height minus keyboard, never under 2 lines), then scrolls inside itself (a native `Modal` has no
@@ -1746,7 +1846,7 @@ warning colour from 90 % of the limit, the danger colour above it. A `regex` lim
   messages and "Done" end above the keyboard.
 - iOS and Android: a full-screen page in React Native's own `Modal` (`EditorPage`, sliding in
   from below, `presentationStyle="fullScreen"` on iOS; Android's back button closes it like
-  "Done"). A header with the title (the dialog's title) and "Done" ("Close" when read-only),
+  "Done"). A header with the title (the dialog's title), the microphone (voice typing) and "Done" ("Close" when read-only),
   then the context line, the input filling the rest, and the footer above the keyboard; the
   background is the theme's `surface0`. The header is one 44 pt bar (the title on one line, cut
   with an ellipsis, and "Done") plus at most one line of context, so the input gets the rest.
