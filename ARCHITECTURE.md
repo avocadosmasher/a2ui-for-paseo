@@ -47,7 +47,16 @@ agent ──a2ui_render({messages} | {express})──▶ server/tool/render-tool
   from a device, or the end of a turn) rebuilds its surfaces from the newest rows in its
   timeline (`server/surfaces/rebuild.ts`).
 - Memory and row change together: a new state is written to the row first and becomes the
-  server's state only when that write succeeded (`commitRecord` in `timeline-sync.ts`).
+  server's state only when that write succeeded (`commitRecord` in `timeline-sync.ts`). The
+  one exception is a submit whose answer went out but whose row could not be written
+  (`not_marked`): the form counts as answered in memory, and a note in the plugin's folder
+  (`server/surfaces/answered.ts`, `answered/<agent>/<surface>.json`, the passwords the answer
+  carried set back) keeps it answered across a restart; the rebuild applies a note whose row
+  does not know that submission, writes the row again, and drops the note once a row knows it.
+- An answer is sent again without its images only when the first send was refused. When it is
+  not known whether the first send was queued (Paseo's `DaemonConnectionError`: the connection
+  dropped or the request timed out after it was made), nothing more is sent, the form stays
+  open, and the device says so (`send_failed` / `send_unknown`).
 - The tool returns immediately. The answer reaches the agent later as a queued prompt
   (tool calls have a 10-minute ceiling; the user may answer much later, from another device).
 
@@ -71,7 +80,7 @@ agent ──a2ui_render({messages} | {express})──▶ server/tool/render-tool
 | `client/locales/`, `client/messages.ts`, `client/message.ts` | The translations (`en.json`, `ko.json`), the one module that registers them with Paseo (`defineTranslations`, `useT`), and the `Message` type (key + values) that pure modules return in place of a sentence | shared core |
 | `client/components/` | One file per catalog component + `registry.ts` (a renderer table per catalog; `catalog-dispatch.ts` decides which catalog a component is looked up in); unknown types render `Placeholder.tsx`; `text-field-logic.ts` holds every decision of `TextField` and its large editor as pure functions, `open-choice-logic.ts` those of `OpenChoicePicker`, `question-logic.ts` those of `Question` (what is folded, when an input's label is drawn), `date-range-logic.ts` those of `DateRangeInput` (the two-tap selection, disabled days, its texts); `calendar.tsx` (the field, buttons, month header and day grid both date pickers draw); `check-text.ts` (what a failing check says), `datetime-text.ts` (dates and times of the plugin's own UI) | **B-1** |
 | `client/renderer/` | Row renderers, surface view, `Node` (dispatch, accessibility, error boundary), child lists; `frame-policy.ts` (which components are always framed); `ReviewFrame` (changes and conflicts around any component; `change-mark.ts` decides how a changed value is marked), `ReviewPanel` (acknowledge control, every unresolved conflict, with its choices when its field does not show them, change history) with `NoticeQuote` (the whole text of a removed edit, to copy; its decisions are in `notice-quote.ts`); `FieldEditor` (the large text editor, one per form) | shared core / **B-2** |
-| `client/state/` | `useSurfaceSession` (submit/unlock/acknowledge/resolve calls); `outbox.ts` (unsaved edits per surface, outside React: debounced save, ordered requests, retry, flush); `save-policy.ts` (what a rejection means for the edits); `rpc-message.ts` (the message for a refused request, from its code); `seen.ts` (reporting a form as drawn); `review.ts` reads what needs review from the row; `inline-conflicts.ts` + `useDrawnConflicts.ts` (which conflicts show their choices next to their field, per form); `useFieldEditor.ts` + `editor-memory.ts` (which field the large editor is open on); `other-text-memory.ts` (the text of a deselected free-text row of an `OpenChoicePicker`, kept on the device only); `capacity.ts` (the "almost full" notice); `uploads.ts` (uploads of attachment fields, outside React, and the thumbnails this device picked) | **B-2** |
+| `client/state/` | `useSurfaceSession` (submit/unlock/acknowledge/resolve calls); `outbox.ts` (unsaved edits per surface, outside React: debounced save, ordered requests, retry, flush); `save-policy.ts` (what a rejection means for the edits); `rpc-message.ts` (the message for a refused request, from its code); `seen.ts` (reporting a form as drawn); `review.ts` reads what needs review from the row; `inline-conflicts.ts` + `useDrawnConflicts.ts` (which conflicts show their choices next to their field, per form); `useFieldEditor.ts` + `editor-memory.ts` (which field the large editor is open on); `other-text-memory.ts` (the text of a deselected free-text row of an `OpenChoicePicker`, kept on the device only); `capacity.ts` (the "almost full" notice); `uploads.ts` (uploads of attachment fields, outside React, and the thumbnails this device picked; the registry of the app session in `uploads-instance.ts`) | **B-2** |
 | `client/media/` | The device side of attachment fields: `types.ts` (picked file, recorder, player, capabilities), `sources.ts` (one API, the platform chosen at run time), `native.ts` (iOS and Android through the app's Expo modules, undocumented, see "AttachmentInput and VoiceInput"; the raw-audio recorder of voice typing through `ExpoTwoWayAudio`, see "Voice typing"); the web side is in `client/web.ts` | **B-1** |
 | `client/transform.ts` | Hides the raw tool-call row of the render tool | shared core |
 | `server/surfaces/` | Store (per-agent queue + rebuild), drafts, submit/lock/unlock, timeline sync (`commitRecord`: row first, then memory); `changes.ts` (plans agent updates and user edits with change tracking, as copies), `review.ts` (seen, acknowledge, resolve conflict) | **B-2** |
@@ -1118,7 +1127,17 @@ same chunk again is accepted (a retry after a lost answer), another order refuse
 retries a chunk three times; a failed upload stays in the list with its reason and a retry
 button. The uploads live outside React (`client/state/uploads.ts`), so a row that scrolls away
 or moves below a reply does not stop one; the finished reference waits there until the field is
-drawn and takes it.
+drawn and takes it. After every await an upload checks that the user did not remove it; one
+removed before `begin` answered still tells the daemon to delete what began (its bytes would
+otherwise count against the form for an hour).
+
+Every id in these requests is checked where the request is read: an attachment id only as the
+24 hex digits the daemon gives (`ATTACHMENT_ID`), the agent, form and component ids bounded, and
+every size and length bounded (`shared/protocol/rpc.ts`). The store checks again where it builds
+a path: an attachment folder is built only from such an id (`itemDir`), and every folder and
+file it reads, writes or deletes must lie inside the uploads folder of its agent and form
+(`inside`), so no id, name or `meta.json` can reach another form's files
+(`test/attachment-paths.test.ts`).
 
 **Drafts, conflicts, change tracking.** The reference array (or the one reference) is the
 value: the field writes it with `setValue`, one edit of one path, so the outbox, drafts, the
@@ -1141,11 +1160,18 @@ name reduced to `A-Z a-z 0-9 . _ -`. Files are removed:
   restored, its forms show the references and a submit says the files are gone);
 - an upload that stopped halfway, an hour after its last chunk.
 
-The daemon sweeps at plugin start and every 6 hours. Files never leave the daemon's machine
+The daemon sweeps at plugin start and every 6 hours; it removes an emptied folder only if it is
+empty at that moment (`rmdir`), so an upload that began in it meanwhile is never taken with it.
+Files never leave the daemon's machine
 except to the agent's model provider, as image blocks of the answer, and only images; everything
 else is a path the agent opens on that machine with its own tools. The device keeps a thumbnail
 or a recording it made in memory for the app session only (`uploads.ts`), so other devices see a
-name and a size.
+name and a size; it lets go of one (a browser's object URL is revoked) when its upload or its
+file is removed, and of the original of a downscaled image.
+
+A recording's length: for a WAV file the daemon reads it from the file's bytes (`wavDurationMs`;
+the device's number is ignored), as for a recording voice typing saved; an `.m4a` or `.webm`
+file's length is the device's word, marked so in `meta.json` (`durationFrom`) and in the answer.
 
 **What the agent receives.** The submit checks every reference of every drawn field before
 anything is sent: an id the store gave for this agent and this form (`lookup`), not more than
@@ -1159,14 +1185,15 @@ daemon's facts, not from the reference in the data model; names are quoted as JS
     - "photo.jpg" (image/jpeg, 1.2 MB; image 1): /home/me/.paseo/plugin-data/a2ui-for-paseo/uploads/agent-1/review/3f1c0a9d2b7e4c5a8f6e1d20/photo.jpg
 - Documents: 1 file
     - "spec, v2.pdf" (application/pdf, 340 KB): /home/me/.paseo/plugin-data/a2ui-for-paseo/uploads/agent-1/review/abcdef0123456789abcdef01/spec_v2.pdf
-- Voice note: voice recording 0:42 "voice-2026-12-11-153012.m4a" (audio/mp4, 330 KB): /home/me/.paseo/plugin-data/a2ui-for-paseo/uploads/agent-1/review/fedcba9876543210fedcba98/voice-2026-12-11-153012.m4a
+- Voice note: voice recording 0:42 (length as the device reported it) "voice-2026-12-11-153012.m4a" (audio/mp4, 330 KB): /home/me/.paseo/plugin-data/a2ui-for-paseo/uploads/agent-1/review/fedcba9876543210fedcba98/voice-2026-12-11-153012.m4a
 ```
 
 Images go with the prompt as image blocks (`send(text, { images: [{ data, mimeType }] })`, the
 daemon resizes them), up to 20, numbered in the order listed; a file is sent as an image only
 when its bytes are JPEG, PNG, GIF or WebP (`sniffImageType`), whatever type the device named. A
 host that refuses the image blocks gets the answer again without them and a line that says to
-open them from the paths. The legend (`ATTACHMENT_LEGEND`) is added only for a form that draws one
+open them from the paths; when it is not known whether the first send was queued, nothing is
+sent again (see "Data flow"). The legend (`ATTACHMENT_LEGEND`) is added only for a form that draws one
 of the two components; every other prompt is byte for byte what it was. Audio has no attachment
 type in the agent API: a recording is a path and a length. The A2UI action's `context` holds the
 references as the data model does.
@@ -1235,9 +1262,30 @@ subscription dictation.events {sessionId}: whole snapshots {state, text, ref?, r
   and the dialog's). On a phone the inline field stays a press target (the phone input rule).
 - Snapshots are whole, so a device that subscribes again (a reconnect, a field drawn again) gets
   the latest. The daemon side stops a dictation whose device is silent for a minute, keeps a
-  result for ten, and drops audio beyond the dictation's length (`VoiceInput.maxSeconds`, 300 s
-  in a text field) plus 2 s. A request has a 30 s limit (Paseo's plugin runtime), so `finish`
-  answers at once and the text follows on the subscription.
+  result for ten, and drops audio beyond the dictation's length plus 2 s: 300 s in a text field,
+  and for a `VoiceInput` the form's own `maxSeconds`, read by the daemon side (the device's
+  number is ignored; the saved WAV is cut to it). A request has a 30 s limit (Paseo's plugin
+  runtime), so `finish` answers at once and the text follows on the subscription. A recognizer
+  that does not answer 60 s after the finish ends the dictation (a recording is saved without
+  words), and the sweep reclaims one stuck longer. At most 8 dictations run at once, 2 for one
+  form.
+- The device's numbers never bound the daemon side's work: `finalSeq` is bounded like a chunk's
+  number, the recording is built from the chunks received (not by counting up to `finalSeq`),
+  and the recognizer is told the last chunk it was given. A chunk sent again is taken once, a
+  gap refused (`test/dictation-limits.test.ts`).
+- The device sends a chunk again when its request failed (three tries with a growing pause, like
+  an upload); a refused chunk is not retried. A chunk given up ends the dictation at once, not
+  when the user presses stop: a text field shows the reason and lets go of the microphone.
+- The session owns its recorder from the moment it is made, and every end (refused, failed,
+  interrupted, cancelled, stopped, the app in the background, the daemon side ending it) goes
+  through one `release`, which lets go of it exactly once (`stop` takes it to stop it, otherwise
+  it is cancelled), with its listeners and timers. A browser's permission already opens the
+  microphone, so a refusal of the daemon side closes it too. While `start` awaits (the
+  permission, the daemon side, the recorder starting), the recorder is `start`'s: after every
+  await it checks that the dictation is still starting, and lets go of what it opened when not
+  (`test/dictation-controller.test.ts`).
+- While the words are recognized, the microphone button stops waiting for them ("X"): a text
+  field gets nothing, and the daemon side forgets the dictation.
 - The phone's audio engine is shared with Paseo's composer and voice mode. The recorder
   (`createNativePcmRecorder`) does not start while the engine records (`isRecording`: the
   composer is dictating), starts with `startDictation`, and when done stops the capture
@@ -1255,7 +1303,11 @@ file recorder: the phone has one microphone engine, and a second recorder (expo-
 take the microphone while `ExpoTwoWayAudio` streams; the WAV is the exact audio the recognizer
 heard, and nothing is uploaded twice (the audio already went to the daemon while it was
 recorded). If recognition fails midway, the recording is still saved, without words, and the
-field says so (`no_transcript`). If voice typing cannot start, the field says why and records
+field says so (`no_transcript`). The recording is never lost to the daemon side failing: the
+device keeps its own copy (`keepAudio`), and when the daemon side cannot deliver the stored
+recording (a chunk or the finish refused, the dictation failed or was lost there), or the user
+presses "Keep it without the words" while the words are recognized, that copy is uploaded through
+`attachment.*` like a file recording, without its words, and the field says why (`salvaged`). If voice typing cannot start, the field says why and records
 the `.m4a` file as before. The browser keeps its own copy to play it here; a phone shows the
 length and the transcript.
 
@@ -1294,7 +1346,9 @@ such as SenseVoice (Chinese, Cantonese, English, Japanese, Korean), Whisper Base
 Dolphin, downloaded there. The local models detect the language themselves.
 
 Tests: `test/pcm.test.ts`, `test/dictation-logic.test.ts`, `test/dictation-ui-logic.test.ts`,
-`test/dictation-controller.test.ts`, `test/dictation-server.test.ts`. The microphone on each
+`test/dictation-controller.test.ts`, `test/dictation-server.test.ts`, `test/dictation-limits.test.ts`,
+`test/recorders.test.ts` (the recorders let go of what they hold, also before `start`; the phone's
+hands the shared audio session back only if it took it). The microphone on each
 device, the button's place and the editor's caret are verified by hand.
 
 ## Agent updates on a form in use

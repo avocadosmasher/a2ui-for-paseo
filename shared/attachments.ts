@@ -6,9 +6,10 @@
  *
  *   {"id":"3f1c...","name":"photo.jpg","mimeType":"image/jpeg","size":123456,"kind":"image"}
  *
- * A voice recording adds `durationMs`. `transcript` is optional and reserved for a later
- * version that transcribes recordings: a reader ignores keys it does not know and reads
- * `transcript` when it is a string, so adding it breaks no stored form and no older device.
+ * A voice recording adds `durationMs`. A recording made with voice typing adds `transcript`, the
+ * words Paseo's speech recognition heard (optional: a reader ignores keys it does not know and
+ * reads `transcript` when it is a string, so it breaks no stored form and no older device; on a
+ * submit the answer quotes the daemon's own copy, never the one in the reference).
  *
  * Shared by the server (validation of references on submit, the answer summary, storage
  * names) and the client (the picker, the upload, the list it draws). No platform code.
@@ -27,9 +28,9 @@ export interface AttachmentRef {
   /** Bytes stored on the daemon. */
   size: number;
   kind: AttachmentKind;
-  /** A recording's length (`VoiceInput`). */
+  /** A recording's length (`VoiceInput`): measured by the daemon for WAV, else the device's word. */
   durationMs?: number;
-  /** Reserved: the words of a recording, when a later version transcribes it. */
+  /** The words of a recording made with voice typing, as Paseo's speech recognition heard them. */
   transcript?: string;
 }
 

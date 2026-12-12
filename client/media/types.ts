@@ -23,10 +23,13 @@ export interface RecordedAudio extends PickedFile {
 }
 
 /**
- * A microphone recorder. The component only calls these, so a backend that streams raw audio
- * (PCM for the daemon's speech-to-text, a later version) can be added without touching it:
- * such a backend would deliver its audio through `onData` while recording and may still hand a
- * file to `stop`. The file backends of this version never call `onData`.
+ * A microphone recorder. The file backends (`createRecorder`: WebM or MP4 in a browser, `.m4a` on
+ * a phone) never call `onData`; the raw-audio backends of voice typing (`PcmRecorder` below)
+ * deliver PCM through it while recording and may still hand a WAV file to `stop`.
+ *
+ * `permission` may already open the microphone (a browser's `getUserMedia`), so whoever asked
+ * must end with `stop` or `cancel`, also when it never calls `start`. `cancel` is safe before
+ * `start` and safe to call twice.
  */
 export interface VoiceRecorder {
   /** Asks for the microphone; false when the user refused. */
