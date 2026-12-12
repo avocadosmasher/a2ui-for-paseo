@@ -5,8 +5,8 @@
  */
 import type { RpcInput } from "@getpaseo/plugin";
 import { isAttachmentInput, isVoiceInput } from "../../shared/a2ui/catalogs";
-import { MAX_SURFACE_BYTES, attachRefusal, attachmentLimits, formatBytes, kindOfMime, mimeOfName, voiceRefusal, type AttachRefusal } from "../../shared/attachments";
-import type { attachmentBeginRpc, attachmentFinishRpc, attachmentPreviewRpc, attachmentRemoveRpc, PreviewRpcResult, UploadRpcResult } from "../../shared/protocol/rpc";
+import { AUDIO_PART_BYTES, MAX_ATTACHMENT_BYTES, MAX_SURFACE_BYTES, attachRefusal, attachmentLimits, bytesToBase64, formatBytes, kindOfMime, mimeOfName, voiceRefusal, type AttachRefusal } from "../../shared/attachments";
+import type { attachmentAudioRpc, attachmentBeginRpc, attachmentFinishRpc, attachmentPreviewRpc, attachmentRemoveRpc, AudioRpcResult, PreviewRpcResult, UploadRpcResult } from "../../shared/protocol/rpc";
 import type { PaseoApi } from "../surfaces/record";
 import type { SurfaceStore } from "../surfaces/store";
 import { AttachmentError, type AttachmentStore } from "./store";
@@ -108,6 +108,20 @@ export const PREVIEW_MAX_BYTES = 1536 * 1024;
  * the store gave for this agent and form (`lookup`), only bytes that are an image
  * (`sniffImageType`), and only up to `PREVIEW_MAX_BYTES`.
  */
+/**
+ * A part of a stored recording of this form, to play it on any device (`attachment.audio`): only an
+ * id the store gave for this agent and form (`lookup`), only audio, at most a recording's size.
+ */
+export async function readAudioPart(files: AttachmentStore, input: RpcInput<typeof attachmentAudioRpc>): Promise<AudioRpcResult> {
+  const stored = await files.lookup(input.agentId, input.surfaceId, input.id);
+  if (!stored) return { ok: false, reason: "missing" };
+  if (stored.meta.kind !== "audio" || !stored.meta.mimeType.startsWith("audio/")) return { ok: false, reason: "not_audio" };
+  if (stored.meta.size > MAX_ATTACHMENT_BYTES) return { ok: false, reason: "too_large" };
+  if (input.offset > stored.meta.size) return { ok: false, reason: "range" };
+  const bytes = await files.readPart(stored, input.offset, Math.min(input.length, AUDIO_PART_BYTES));
+  return { ok: true, size: stored.meta.size, mimeType: stored.meta.mimeType, data: bytesToBase64(bytes) };
+}
+
 export async function previewAttachment(files: AttachmentStore, input: RpcInput<typeof attachmentPreviewRpc>): Promise<PreviewRpcResult> {
   const stored = await files.lookup(input.agentId, input.surfaceId, input.id);
   if (!stored) return { ok: false, reason: "missing" };

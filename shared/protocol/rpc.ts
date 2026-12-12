@@ -1,7 +1,7 @@
 /** Client -> server RPC contracts. */
 import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
-import { ATTACHMENT_ID } from "../attachments";
+import { ATTACHMENT_ID, AUDIO_PART_BYTES } from "../attachments";
 
 /**
  * One user edit: write `value` at the JSON Pointer `path` of the surface data model.
@@ -267,3 +267,23 @@ export const attachmentPreviewRpc = defineRpc({
   }),
 });
 export type PreviewRpcResult = z.infer<typeof attachmentPreviewRpc.output>;
+
+/**
+ * A stored recording of this form, handed back in parts so any device can play it (a phone keeps
+ * no file of its recordings; another device or an app started again has none): the bytes
+ * `[offset, offset + length)` as base64, with the whole `size` and the stored type. Refused for an
+ * id this form does not have (`missing`), a file that is not audio (`not_audio`), one larger than
+ * a recording may be (`too_large`), and an offset beyond its end (`range`).
+ */
+export const attachmentAudioRpc = defineRpc({
+  name: "attachment.audio",
+  input: z.object({ ...attachmentRef, id: attachmentIdSchema, offset: z.number().int().nonnegative().max(MAX_UPLOAD_BYTES), length: z.number().int().positive().max(AUDIO_PART_BYTES) }),
+  output: z.object({
+    ok: z.boolean(),
+    size: z.number().int().nonnegative().optional(),
+    mimeType: z.string().optional(),
+    data: z.string().optional(),
+    reason: z.enum(["missing", "not_audio", "too_large", "range"]).optional(),
+  }),
+});
+export type AudioRpcResult = z.infer<typeof attachmentAudioRpc.output>;

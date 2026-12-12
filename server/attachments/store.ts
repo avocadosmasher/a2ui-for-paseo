@@ -21,7 +21,7 @@
  * server runs it at start and every `SWEEP_INTERVAL_MS`.
  */
 import { createHash, randomBytes } from "node:crypto";
-import { appendFile, mkdir, readFile, readdir, rename, rm, rmdir, stat, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, open, readFile, readdir, rename, rm, rmdir, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { ATTACHMENT_ID, decodeChunk, readAttachmentRef, sniffImageType, storedFileName, type AttachmentKind, type AttachmentRef } from "../../shared/attachments";
@@ -356,6 +356,18 @@ export class AttachmentStore {
     const path = inside(dir, join(dir, meta.file));
     if (!(await exists(path))) return null;
     return { ref: refOf(meta), path, meta };
+  }
+
+  /** Bytes `[offset, offset + length)` of a stored attachment, fewer at its end. */
+  async readPart(stored: StoredAttachment, offset: number, length: number): Promise<Uint8Array> {
+    const handle = await open(stored.path, "r");
+    try {
+      const buffer = new Uint8Array(length);
+      const { bytesRead } = await handle.read(buffer, 0, length, offset);
+      return buffer.subarray(0, bytesRead);
+    } finally {
+      await handle.close();
+    }
   }
 
   /** The bytes of a stored attachment (`lookup` found it for its agent and form). */

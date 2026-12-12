@@ -10,7 +10,7 @@ import { FUNCTIONS } from "../../shared/functions/registry";
 import type { FunctionScope } from "../../shared/functions/types";
 import { isJsonObject } from "../../shared/model/json";
 import { dictationCancelRpc, dictationChunkRpc, dictationFinishRpc, dictationHeldRpc, dictationResolveRpc, dictationStartRpc, dictationStatusRpc } from "../../shared/protocol/dictation";
-import { attachmentBeginRpc, attachmentChunkRpc, attachmentFinishRpc, attachmentPreviewRpc, attachmentRemoveRpc } from "../../shared/protocol/rpc";
+import { attachmentAudioRpc, attachmentBeginRpc, attachmentChunkRpc, attachmentFinishRpc, attachmentPreviewRpc, attachmentRemoveRpc } from "../../shared/protocol/rpc";
 import type { SurfaceRow } from "../../shared/protocol/timeline";
 import { formatTime } from "../components/datetime-text";
 import { msg, say, storedTranslate, type Message } from "../message";
@@ -72,8 +72,9 @@ function useUploadTransport(): UploadTransport {
   const finish = useRpc(attachmentFinishRpc);
   const remove = useRpc(attachmentRemoveRpc);
   const preview = useRpc(attachmentPreviewRpc);
-  const latest = useRef({ begin, chunk, finish, remove, preview });
-  latest.current = { begin, chunk, finish, remove, preview };
+  const audio = useRpc(attachmentAudioRpc);
+  const latest = useRef({ begin, chunk, finish, remove, preview, audio });
+  latest.current = { begin, chunk, finish, remove, preview, audio };
   return useMemo<UploadTransport>(
     () => ({
       begin: (input) => latest.current.begin(input),
@@ -81,6 +82,7 @@ function useUploadTransport(): UploadTransport {
       finish: (input) => latest.current.finish(input),
       remove: (input) => latest.current.remove(input),
       preview: (input) => latest.current.preview(input),
+      audio: (input) => latest.current.audio(input),
     }),
     [],
   );

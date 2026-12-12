@@ -667,6 +667,8 @@ export class DictationController {
     const view = session.view;
     if (view.ref) {
       session.delivered = true;
+      // A continuation's copy here is only its new part: the combined recording is played from the daemon.
+      if (session.continueFrom) this.dropPreview(session);
       this.deps.adopt(session.key, view.ref, session.previewUri);
       // The upload registry has it now.
       session.previewUri = null;

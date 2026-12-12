@@ -5,8 +5,8 @@
  * (`../web.ts`).
  */
 import { AppState, Platform } from "react-native";
-import { createWebPcmRecorder, createWebPlayer, downscaleWebImage, pickWebFiles, releaseWebPreview, webCapabilities, webPcmCapable } from "../web";
-import { clearIntent, createNativePcmRecorder, nativeCapabilities, nativePcmCapable, pickNativeDocument, pickNativeImage, readPickIntent, recoverNativePick, type PickPlace } from "./native";
+import { createWebPcmRecorder, createWebPlayer, webObjectUrl, downscaleWebImage, pickWebFiles, releaseWebPreview, webCapabilities, webPcmCapable } from "../web";
+import { clearIntent, createNativePcmRecorder, createNativePlayer, writeCacheFile, nativeCapabilities, nativePcmCapable, pickNativeDocument, pickNativeImage, readPickIntent, recoverNativePick, type PickPlace } from "./native";
 import { shouldRecover, type PickIntent } from "./pending-pick";
 import { diag } from "../diag/camera-diag"; // DIAG
 import type { AudioPlayback, MediaCapabilities, PcmRecorder, PickedFile } from "./types";
@@ -125,7 +125,18 @@ export function releasePreview(uri: string): void {
   if (Platform.OS === "web") releaseWebPreview(uri);
 }
 
-/** Plays a recording made here: the desktop app and browsers (an object URL); a phone keeps no file of its recordings. */
+/** Plays a recording from a URI `playableUri` or the recorder made: HTML audio, or expo-audio's player on a phone. */
 export function createPlayer(uri: string): AudioPlayback | null {
-  return Platform.OS === "web" ? createWebPlayer(uri) : null;
+  return Platform.OS === "web" ? createWebPlayer(uri) : createNativePlayer(uri);
+}
+
+/**
+ * A URI this device plays the stored recording `id` from: an object URL in a browser, a file in
+ * the app's cache on a phone (named by the id: a recording continued has a new one). Null when it
+ * cannot make one.
+ */
+export async function playableUri(id: string, bytes: Uint8Array, mimeType: string): Promise<string | null> {
+  if (Platform.OS === "web") return webObjectUrl(bytes, mimeType);
+  const extension = mimeType === "audio/wav" || mimeType === "audio/x-wav" ? "wav" : mimeType === "audio/mp4" ? "m4a" : mimeType === "audio/webm" ? "webm" : "audio";
+  return writeCacheFile(`a2ui-for-paseo-recording-${id.replace(/[^0-9a-f]/g, "")}.${extension}`, bytes);
 }

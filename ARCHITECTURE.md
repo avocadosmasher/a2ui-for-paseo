@@ -1104,9 +1104,9 @@ Photos, Camera and File.
 
 | Platform | Photos / Camera / File | Images downscaled | Voice | Playback |
 | --- | --- | --- | --- | --- |
-| Desktop app (Electron), browsers | `<input type="file">` (`accept` per field; the camera through `capture`, offered only on a touch device), several files at once | canvas, JPEG, 2000 px long side | `getUserMedia` + Web Audio, 16 kHz PCM (`createWebPcmRecorder`), WAV written by the daemon | HTML audio (the device's own WAV copy) |
-| Android | `ExponentImagePicker.launchImageLibraryAsync` / `launchCameraAsync` (+ `requestCameraPermissionsAsync`), `ExpoDocumentPicker.getDocumentAsync`, bytes through `new FileSystem.FileSystemFile(uri).base64()`: the calls a probe on the owner's phone made (Paseo 0.19.1, Expo SDK 57); one file per pick | `ExpoImageManipulator` (present; the call itself not verified) | `ExpoTwoWayAudio`, 16 kHz PCM (`createNativePcmRecorder`, the composer's engine), WAV written by the daemon | none (no file of the recording on the phone; length and transcript shown) |
-| iOS | the same Expo APIs, not verified | the same, not verified | the same, not verified | none |
+| Desktop app (Electron), browsers | `<input type="file">` (`accept` per field; the camera through `capture`, offered only on a touch device), several files at once | canvas, JPEG, 2000 px long side | `getUserMedia` + Web Audio, 16 kHz PCM (`createWebPcmRecorder`), WAV written by the daemon | HTML audio: the device's own WAV copy, else the stored file fetched (`attachment.audio`) as an object URL |
+| Android | `ExponentImagePicker.launchImageLibraryAsync` / `launchCameraAsync` (+ `requestCameraPermissionsAsync`), `ExpoDocumentPicker.getDocumentAsync`, bytes through `new FileSystem.FileSystemFile(uri).base64()`: the calls a probe on the owner's phone made (Paseo 0.19.1, Expo SDK 57); one file per pick | `ExpoImageManipulator` (present; the call itself not verified) | `ExpoTwoWayAudio`, 16 kHz PCM (`createNativePcmRecorder`, the composer's engine), WAV written by the daemon | `ExpoAudio.AudioPlayer` on the stored file fetched (`attachment.audio`) into the app's cache (not verified) |
+| iOS | the same Expo APIs, not verified | the same, not verified | the same, not verified | the same, not verified |
 
 The phone path is undocumented: plugin code reaches the app's own Expo modules through
 `globalThis.expo.modules` (`client/media/native.ts`), and any Paseo update may change that.
@@ -1479,8 +1479,7 @@ upload (`uploads.adopt`).
   the daemon), a held recording lives on the daemon in both modes, and nothing is uploaded twice
   (the audio already went to the daemon while it was recorded). What it costs: about 1.9 MB a
   minute instead of about 0.5 MB (`.m4a` at 64 kbit/s), sent while recording; a phone keeps no file
-  of its recording to play (it shows the length and the transcript; the desktop plays its own WAV
-  copy); a recording needs the plugin's server to answer while it is recorded (with voice typing
+  of its recording, so it plays one from the daemon (see "Playing a recording" below); a recording needs the plugin's server to answer while it is recorded (with voice typing
   off it used to be uploaded at the end).
 
 If recognition fails midway, the recording is still saved, without words, and the field says so
@@ -1488,8 +1487,21 @@ If recognition fails midway, the recording is still saved, without words, and th
 device keeps its own copy (`keepAudio`), and when the daemon side cannot deliver the stored
 recording (a chunk or the finish refused, the dictation failed or was lost there), or the user
 presses "Keep it without the words" while the words are recognized, that copy is uploaded through
-`attachment.*` like a file, without its words, and the field says why (`salvaged`). The browser
-keeps its own copy to play it here; a phone shows the length and the transcript.
+`attachment.*` like a file, without its words, and the field says why (`salvaged`).
+
+**Playing a recording** (`client/state/playback.ts`, `test/recording-playback.test.ts`). Every
+device plays a `VoiceInput` recording, also after the app started again, on another device, and
+after it was continued: the desktop that made it plays its own WAV copy (an object URL); otherwise
+the device asks the daemon for the stored file in parts (`attachment.audio`: only an id the store
+gave for this form, only audio, at most 25 MB, 1 MB a request as base64, `fetchRecording` checks
+every part) and plays it from a file in the app's cache (a phone, `writeCacheFile`, expo-audio's
+`AudioPlayer`) or an object URL (HTML audio), once per recording and app session. A continued
+recording is a new file with a new id and is fetched as a whole: the device's copy of only its new
+part is not taken for it. Nothing plays while a recording runs on the device (the phone's audio
+engine is the composer's too): the button waits, a player lets go when a recording starts, and
+when the field is no longer drawn. (Before the one recorder, a phone played its own `.m4a`; that
+player is the same expo-audio `AudioPlayer`.) The cache file and expo-audio's player are not
+verified on a device.
 
 The answer quotes the transcript under the recording, from the daemon's own `meta.json`, never
 from the reference the device wrote (`voiceAnswer` in `shared/action/summary.ts`;

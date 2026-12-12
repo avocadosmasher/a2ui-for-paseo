@@ -25,7 +25,7 @@
  * bytes stop counting against the form's limit at once.
  */
 import { CHUNK_BYTES, chunkCount, chunkRange, encodeChunk, type AttachmentKind, type AttachmentRef } from "../../shared/attachments";
-import type { PreviewRpcResult, UploadRpcResult } from "../../shared/protocol/rpc";
+import type { AudioRpcResult, PreviewRpcResult, UploadRpcResult } from "../../shared/protocol/rpc";
 import type { PendingUpload } from "../components/attachment-logic";
 import type { PickedFile } from "../media/types";
 import { msg, type Message } from "../message";
@@ -39,6 +39,8 @@ export interface UploadTransport {
   remove(input: { agentId: string; surfaceId: string; id: string }): Promise<UploadRpcResult>;
   /** A stored image handed back for its thumbnail (`attachment.preview`). */
   preview(input: { agentId: string; surfaceId: string; id: string }): Promise<PreviewRpcResult>;
+  /** A part of a stored recording, to play it here (`attachment.audio`). */
+  audio?(input: { agentId: string; surfaceId: string; id: string; offset: number; length: number }): Promise<AudioRpcResult>;
 }
 
 /** Where an upload goes: the form, the field (component) and the field's key on this device. */

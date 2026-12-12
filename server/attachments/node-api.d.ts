@@ -24,6 +24,11 @@ declare module "node:fs/promises" {
   export function readdir(path: string): Promise<string[]>;
   export function stat(path: string): Promise<Stats>;
   export function mkdtemp(prefix: string): Promise<string>;
+  interface FileHandle {
+    read(buffer: Uint8Array, offset: number, length: number, position: number): Promise<{ bytesRead: number }>;
+    close(): Promise<void>;
+  }
+  export function open(path: string, flags: "r"): Promise<FileHandle>;
   export function utimes(path: string, atime: Date, mtime: Date): Promise<void>;
 }
 

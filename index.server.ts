@@ -1,6 +1,7 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import {
   acknowledgeRpc,
+  attachmentAudioRpc,
   attachmentBeginRpc,
   attachmentChunkRpc,
   attachmentFinishRpc,
@@ -12,7 +13,7 @@ import {
   submitRpc,
   unlockRpc,
 } from "./shared/protocol/rpc";
-import { beginAttachment, chunkAttachment, finishAttachment, previewAttachment, removeAttachment } from "./server/attachments/rpc";
+import { beginAttachment, chunkAttachment, finishAttachment, previewAttachment, readAudioPart, removeAttachment } from "./server/attachments/rpc";
 import { AttachmentStore, SWEEP_INTERVAL_MS, dataRoot } from "./server/attachments/store";
 import { registerDictation } from "./server/dictation/rpc";
 import { registerCameraDiag } from "./server/diag/camera-log";
@@ -54,6 +55,7 @@ export default function contribute(server: PluginServerContext) {
   server.handle(attachmentFinishRpc, (input) => finishAttachment(files, input));
   server.handle(attachmentRemoveRpc, (input) => removeAttachment(files, input));
   server.handle(attachmentPreviewRpc, (input) => previewAttachment(files, input));
+  server.handle(attachmentAudioRpc, (input) => readAudioPart(files, input));
   // Voice typing (experimental, off by default): registers its setting, requests and subscription.
   const disposeDictation = registerDictation(server, store, files);
   // DIAG (temporary): the camera's diagnostics trail, `diag/camera.log` under the plugin's data folder.

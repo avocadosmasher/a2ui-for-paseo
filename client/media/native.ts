@@ -10,7 +10,8 @@
  * `requestCameraPermissionsAsync`, `ExpoDocumentPicker.getDocumentAsync`, `ExpoAudio`'s
  * `AudioRecorder` and `requestRecordingPermissionsAsync`, and
  * `new FileSystem.FileSystemFile(uri).base64()`. `ExpoImageManipulator` was present but not
- * called. (`ExpoAudio`'s recorder and player are no longer used: a `VoiceInput` records with
+ * called; `ExpoAudio.AudioPlayer` plays a recording from a file in the app's cache (not verified
+ * on a device). (`ExpoAudio`'s recorder is no longer used: a `VoiceInput` records with
  * `ExpoTwoWayAudio`, below.) `ExponentImagePicker.getPendingResultAsync`
  * was listed on the device but not called; it and the file system calls of a lost pick
  * (`FileSystemFile.write` / `text` / `delete`, `FileSystemDirectory.listAsRecords`, the
@@ -26,11 +27,11 @@
  * recorder, expo-audio, cannot take the microphone while that engine streams).
  */
 import { Image, Platform, TurboModuleRegistry } from "react-native";
-import { IMAGE_MAX_SIDE, base64ToBytes, mimeOfName, scaledSize } from "../../shared/attachments";
+import { IMAGE_MAX_SIDE, base64ToBytes, bytesToBase64, mimeOfName, scaledSize } from "../../shared/attachments";
 import { PCM_BYTES_PER_SECOND, pcmToWav } from "../../shared/pcm";
 import { assetOfPendingResult, decodeIntent, encodeIntent, leftoverCapture, type CacheEntry, type PickIntent, type RecoveredAsset } from "./pending-pick";
 import { diag, diagPickEnd, diagPickLaunch } from "../diag/camera-diag"; // DIAG
-import { MediaError, type MediaCapabilities, type PcmRecorder, type PickedFile, type RecordedAudio } from "./types";
+import { MediaError, type AudioPlayback, type MediaCapabilities, type PcmRecorder, type PickedFile, type RecordedAudio } from "./types";
 
 /** A native module or one of its objects: untyped by nature. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -57,6 +58,7 @@ function expoModule(names: readonly string[]): Native | null {
 const hasFunction = (target: Native, name: string): boolean => attempt(() => typeof target?.[name] === "function") === true;
 
 const imagePicker = () => expoModule(["ExponentImagePicker", "ExpoImagePicker"]);
+const audioModule = () => expoModule(["ExpoAudio"]);
 const documentPicker = () => expoModule(["ExpoDocumentPicker"]);
 const fileSystem = () => expoModule(["FileSystem"]);
 const legacyFileSystem = () => expoModule(["ExponentFileSystem"]);
@@ -74,9 +76,10 @@ export function nativeCapabilities(): MediaCapabilities {
     gallery: read && hasFunction(picker, "launchImageLibraryAsync"),
     camera: read && hasFunction(picker, "launchCameraAsync") && hasFunction(picker, "requestCameraPermissionsAsync"),
     files: read && hasFunction(documentPicker(), "getDocumentAsync"),
-    // A recording is the raw-audio recorder's (`nativePcmCapable`); one made here has no file to play.
+    // A recording is the raw-audio recorder's (`nativePcmCapable`); it plays from a cache file of
+    // the stored WAV through expo-audio's player (`createNativePlayer`, `writeCacheFile`).
     record: nativePcmCapable(),
-    play: false,
+    play: hasFunction(audioModule(), "AudioPlayer"),
   };
 }
 
@@ -410,6 +413,65 @@ function stamp(): string {
   const now = new Date();
   const two = (value: number) => String(value).padStart(2, "0");
   return `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}-${two(now.getHours())}${two(now.getMinutes())}${two(now.getSeconds())}`;
+}
+
+/**
+ * Plays a local file through expo-audio's `AudioPlayer` (not verified on a device); null when it
+ * cannot. The caller never plays while a recording runs (the phone's audio engine is the
+ * composer's too) and releases the player when its field is no longer drawn.
+ */
+export function createNativePlayer(uri: string): AudioPlayback | null {
+  const audio = audioModule();
+  if (!hasFunction(audio, "AudioPlayer")) return null;
+  const player: Native = attempt(() => new audio.AudioPlayer({ uri }, 500, false));
+  if (!player) return null;
+  return {
+    play() {
+      attempt(() => {
+        if (hasFunction(player, "seekTo") && player.currentTime > 0 && player.currentTime >= player.duration - 0.05) void player.seekTo(0);
+        player.play();
+      });
+    },
+    pause() {
+      attempt(() => player.pause());
+    },
+    release() {
+      attempt(() => (hasFunction(player, "remove") ? player.remove() : player.release?.()));
+    },
+  };
+}
+
+/**
+ * Writes `bytes` to `name` in the app's cache folder (which the OS may clear) and returns its URI:
+ * expo-file-system's `FileSystemFile.write` with the bytes, checked by the file's size, else the
+ * legacy module with base64; null when neither could. Not verified on a device.
+ */
+export async function writeCacheFile(name: string, bytes: Uint8Array): Promise<string | null> {
+  const folder = appFolder("cacheDirectory");
+  if (!folder) return null;
+  const uri = `${folder}${name}`;
+  const fs = fileSystem();
+  if (hasFunction(fs, "FileSystemFile")) {
+    try {
+      const file = new fs.FileSystemFile(uri);
+      if (file.exists === true && file.size === bytes.length) return uri;
+      if (file.exists !== true && hasFunction(file, "create")) file.create();
+      file.write(bytes);
+      if (new fs.FileSystemFile(uri).size === bytes.length) return uri;
+    } catch {
+      // Try the legacy module below.
+    }
+  }
+  const legacy = legacyFileSystem();
+  if (hasFunction(legacy, "writeAsStringAsync")) {
+    try {
+      await legacy.writeAsStringAsync(uri, bytesToBase64(bytes), { encoding: "base64" });
+      return uri;
+    } catch {
+      return null;
+    }
+  }
+  return null;
 }
 
 export type { RecordedAudio };

@@ -167,7 +167,14 @@ export async function downscaleWebImage(file: PickedFile): Promise<PickedFile> {
   }
 }
 
-/** Plays a recording made in this browser (an object URL). */
+/** An object URL of `bytes` to play here (a stored recording fetched from the daemon). */
+export function webObjectUrl(bytes: Uint8Array, mimeType: string): string | null {
+  const g = dom();
+  if (Platform.OS !== "web" || typeof g.Blob !== "function" || typeof g.URL?.createObjectURL !== "function") return null;
+  return g.URL.createObjectURL(new g.Blob([bytes], { type: mimeType }));
+}
+
+/** Plays a recording in this browser (an object URL). */
 export function createWebPlayer(uri: string): AudioPlayback | null {
   const g = dom();
   if (Platform.OS !== "web" || typeof g.Audio !== "function") return null;

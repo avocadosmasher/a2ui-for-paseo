@@ -96,6 +96,8 @@ export const MAX_PROMPT_IMAGES = 20;
 export const IMAGE_MAX_SIDE = 2000;
 /** Bytes per upload request. Far below the relay's 32 MiB frame and Android's 16 MiB send limit. */
 export const CHUNK_BYTES = 256 * 1024;
+/** Bytes of a stored recording per `attachment.audio` answer (base64: about 1.4 MB a frame). */
+export const AUDIO_PART_BYTES = 1024 * 1024;
 
 /** Image types the agent's provider reads as images; other images are attached as files. */
 export const PROMPT_IMAGE_TYPES: readonly string[] = ["image/jpeg", "image/png", "image/gif", "image/webp"];
@@ -306,6 +308,20 @@ export function decodeChunk(bytes: Uint8Array): { id: string; index: number; pay
 
 const BASE64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 let decodeTable: Int16Array | null = null;
+
+/** Bytes to base64 (standard alphabet, padded). Hermes has no `btoa` for binary. */
+export function bytesToBase64(bytes: Uint8Array): string {
+  let out = "";
+  for (let i = 0; i < bytes.length; i += 3) {
+    const a = bytes[i]!;
+    const b = i + 1 < bytes.length ? bytes[i + 1]! : 0;
+    const c = i + 2 < bytes.length ? bytes[i + 2]! : 0;
+    out += BASE64[a >> 2]! + BASE64[((a & 3) << 4) | (b >> 4)]!;
+    out += i + 1 < bytes.length ? BASE64[((b & 15) << 2) | (c >> 6)]! : "=";
+    out += i + 2 < bytes.length ? BASE64[c & 63]! : "=";
+  }
+  return out;
+}
 
 /** Base64 (standard alphabet, padding optional, whitespace ignored) to bytes; null when it is not base64. Hermes has no `atob` for binary. */
 export function base64ToBytes(text: string): Uint8Array | null {
