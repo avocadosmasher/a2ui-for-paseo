@@ -8,7 +8,7 @@
  */
 import { defineRpc, defineSubscription } from "@getpaseo/plugin";
 import { z } from "zod";
-import { attachmentRefSchema, boundedId } from "./rpc";
+import { MAX_ID_CHARS, attachmentRefSchema, boundedId } from "./rpc";
 
 const sessionId = z.string().regex(/^[0-9a-f]{24}$/);
 
@@ -27,8 +27,11 @@ export const dictationStatusRpc = defineRpc({
   output: z.object({ available: z.boolean(), reason: z.string().optional(), detail: z.string().optional() }),
 });
 
+/** The field a dictation belongs to (`DictationPlace`): held dictations are listed by it. */
+const placeSchema = z.object({ agentId: boundedId, surfaceId: boundedId, path: z.string().max(MAX_ID_CHARS) });
+
 export const dictationTargetSchema = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("text") }),
+  z.object({ kind: z.literal("text"), place: placeSchema.optional() }),
   z.object({
     kind: z.literal("voice"),
     agentId: boundedId,
@@ -36,6 +39,7 @@ export const dictationTargetSchema = z.discriminatedUnion("kind", [
     componentId: boundedId,
     /** Ignored by the daemon side, which takes the length from the form's own `VoiceInput` (kept for older devices). */
     maxSeconds: z.number().int().min(1).max(600),
+    place: placeSchema.optional(),
   }),
 ]);
 
@@ -54,12 +58,44 @@ export const dictationChunkRpc = defineRpc({
 /** The highest chunk number: the chunk header carries at most 7 digits (`decodeChunk`). */
 export const MAX_CHUNK_SEQ = 9_999_999;
 
-/** `finalSeq`: the number of the last chunk sent, -1 when none was. */
+/**
+ * `finalSeq`: the number of the last chunk sent, -1 when none was. `hold`: the recording was
+ * interrupted (its field closed, the app went to the background): what was heard is recognized
+ * and kept as `held` until the device resolves it (`dictation.resolve`), never handed over as done.
+ */
 export const dictationFinishRpc = defineRpc({
   name: "dictation.finish",
-  input: z.object({ sessionId, finalSeq: z.number().int().min(-1).max(MAX_CHUNK_SEQ) }),
+  input: z.object({ sessionId, finalSeq: z.number().int().min(-1).max(MAX_CHUNK_SEQ), hold: z.boolean().optional() }),
   output: resultSchema,
 });
+
+/** The user's choice on a held dictation: `use` (the device puts it in) or not (thrown away; a stored recording is deleted). */
+export const dictationResolveRpc = defineRpc({
+  name: "dictation.resolve",
+  input: z.object({ sessionId, use: z.boolean() }),
+  output: resultSchema,
+});
+
+const heldRefSchema = attachmentRefSchema.extend({ transcript: z.string().optional() });
+
+/** The held dictations of one form, for a device that started again (the app was ended meanwhile). */
+export const dictationHeldRpc = defineRpc({
+  name: "dictation.held",
+  input: z.object({ agentId: boundedId, surfaceId: boundedId }),
+  output: z.object({
+    held: z.array(
+      z.object({
+        sessionId,
+        kind: z.enum(["text", "voice"]),
+        path: z.string(),
+        text: z.string(),
+        ref: heldRefSchema.optional(),
+        durationMs: z.number().int().nonnegative().optional(),
+      }),
+    ),
+  }),
+});
+export type HeldDictation = z.infer<typeof dictationHeldRpc.output>["held"][number];
 
 export const dictationCancelRpc = defineRpc({
   name: "dictation.cancel",
@@ -71,10 +107,11 @@ export const dictationEvents = defineSubscription({
   name: "dictation.events",
   input: z.object({ sessionId }),
   event: z.object({
-    state: z.enum(["listening", "transcribing", "done", "failed"]),
+    state: z.enum(["listening", "transcribing", "done", "failed", "held"]),
     text: z.string(),
-    ref: attachmentRefSchema.extend({ transcript: z.string().optional() }).optional(),
+    ref: heldRefSchema.optional(),
     reason: z.string().optional(),
     detail: z.string().optional(),
+    durationMs: z.number().int().nonnegative().optional(),
   }),
 });

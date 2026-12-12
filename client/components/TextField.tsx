@@ -22,7 +22,7 @@ import { evaluateSafe, evaluateString } from "../../shared/eval/evaluate";
 import { useRenderContext, useSelectableText } from "../renderer/context";
 import { fieldKeyOf } from "../state/dictation";
 import { FONT_BODY, FONT_CAPTION, MIN_TOUCH, leafMargin } from "../renderer/styles";
-import { DictationLine, DictationListener, MicButton, useDictationWriter, useFieldDictation } from "./DictationButton";
+import { InlineDictation, MicButton, useDictationWriter, useFieldDictation } from "./DictationButton";
 import { dictatable } from "./dictation-logic";
 import { PressField } from "./PressField";
 import { boundPath, CheckMessages, FieldFooter, SafeIcon, useFailingChecks, useInputName, useShownLabel } from "./shared";
@@ -283,8 +283,7 @@ function GrowingTextField({ def, scope, a11y, variant }: ComponentProps & { vari
           />
         </Pressable>
       </View>
-      {fieldKey !== null ? <DictationLine fieldKey={fieldKey} /> : null}
-      {fieldKey !== null ? <DictationListener fieldKey={fieldKey} /> : null}
+      {fieldKey !== null ? <InlineDictation fieldKey={fieldKey} choices={micShown} /> : null}
       <FieldFooter failures={failures} showErrors={showErrors} counter={counter} />
     </View>
   );

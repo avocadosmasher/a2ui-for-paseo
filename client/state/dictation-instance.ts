@@ -1,9 +1,9 @@
 /**
  * The one voice typing controller of this app session (`./dictation.ts`), with the device's
- * raw-audio recorder and the upload registry. On a phone a dictation stops when the app goes
- * to the background (the microphone is shared with Paseo's own dictation, and the OS takes it
- * from a background app); the desktop app and browsers keep listening while another window is
- * in front.
+ * raw-audio recorder and the upload registry. On a phone a dictation is interrupted and held
+ * when the app goes to the background (the microphone is shared with Paseo's own dictation, and
+ * the OS takes it from a background app); the desktop app and browsers keep listening while
+ * another window is in front.
  */
 import { AppState, Platform } from "react-native";
 import { createPcmRecorder, releasePreview } from "../media/sources";

@@ -79,7 +79,7 @@ import { renderLabel, renderShown } from "../../shared/i18n/render";
 import { LABEL_SEPARATOR, type Shown } from "../../shared/i18n/text";
 import { shownChecks } from "../components/check-text";
 import { echoedOtherText, otherEditorName, otherRowLabel, writeOtherText } from "../components/open-choice-logic";
-import { DictationLine, MicButton, useDictationWriter, useFieldDictation } from "../components/DictationButton";
+import { DictationLine, MicButton, placeOfField, startTextDictation, useDictationWriter, useFieldDictation } from "../components/DictationButton";
 import { dictatable } from "../components/dictation-logic";
 import { FieldFooter, SafeIcon } from "../components/shared";
 import {
@@ -119,6 +119,7 @@ import {
   type KeyboardInset,
 } from "../components/text-field-logic";
 import { fieldKeyOf } from "../state/dictation";
+import { dictation as dictations } from "../state/dictation-instance";
 import { otherEditorBridge } from "../state/other-editor-bridge";
 import type { FieldEditorState } from "../state/useFieldEditor";
 import { RenderContext, useRenderContext, type RenderContextValue } from "./context";
@@ -247,7 +248,8 @@ function EditorBody({
   dock?: boolean;
   inputRef?: RefObject<NativeTextInput | null>;
 }) {
-  const { theme, layout, t, stored, surfaceKey, setValue, showAllErrors, touchedPaths, review, unsavedPaths, resolveConflict, reviewBusy, locked, voiceTyping } = useRenderContext();
+  const renderContext = useRenderContext();
+  const { theme, layout, t, stored, surfaceKey, setValue, showAllErrors, touchedPaths, review, unsavedPaths, resolveConflict, reviewBusy, locked, voiceTyping } = renderContext;
   const dimensions = useWindowDimensions();
   const bounds = editorInputBounds(dimensions.height, useKeyboardHeight());
   const phoneKeyboard = usePhoneKeyboardHeight();
@@ -500,7 +502,15 @@ function EditorBody({
         <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
           {dock ? null : mic}
           <View style={{ flex: 1, minWidth: 0 }}>
-            <DictationLine fieldKey={fieldKey} />
+            <DictationLine
+              fieldKey={fieldKey}
+              held={{
+                kind: "text",
+                again: () => {
+                  if (voiceTyping) startTextDictation({ fieldKey, role: "editor", transport: voiceTyping.transport, place: placeOfField(renderContext, fieldKey) });
+                },
+              }}
+            />
           </View>
         </View>
       ) : null}
@@ -923,6 +933,21 @@ function AndroidPage({ background, children }: { background: string; children: R
 
 export function FieldEditor({ context, editor }: { context: RenderContextValue; editor: FieldEditorState }) {
   const { session, field } = editor;
+  // The editor closing (Done, a tap on the dimmed chat, Android's back, the keyboard closing the
+  // card, the form going away) interrupts a recording started in it: it is held, nothing written.
+  const openKey = session && session.path !== null ? fieldKeyOf(context.surfaceKey, session.path) : null;
+  const lastKey = useRef<string | null>(null);
+  useEffect(() => {
+    const previous = lastKey.current;
+    lastKey.current = openKey;
+    if (previous !== null && previous !== openKey) void dictations.interrupt(previous, "editor");
+  }, [openKey]);
+  useEffect(
+    () => () => {
+      if (lastKey.current !== null) void dictations.interrupt(lastKey.current, "editor");
+    },
+    [],
+  );
   const view = session ? editorView(session, context.locked) : null;
   const { t } = context;
   const title = session && view ? editorTitle(session, view.editable) : null;

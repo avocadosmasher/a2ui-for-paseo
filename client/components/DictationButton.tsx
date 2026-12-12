@@ -9,20 +9,27 @@
  * - `DictationListener`: the subscription to the daemon side's snapshots while a dictation of
  *   the field is under way. Drawn by the field itself (always drawn while the form is), so the
  *   words arrive also when the editor that started it was closed.
+ * - A held recording (interrupted when its field closed): the line says so; where the field can
+ *   offer the choices (the editor, a web field, a `VoiceInput`), `DictationLine` draws what was
+ *   heard and `HeldChoiceRow` (use it, record again, discard), else it says to open the field.
+ * - `useRestoreHeld`: a form drawn again asks the daemon side for its held dictations once.
  *
  * The state lives outside React (`../state/dictation-instance.ts`).
  */
 import { useSubscription } from "@getpaseo/plugin/client";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { Pressable, Text, View } from "react-native";
-import { isActive, type DictationTarget, type DictationView } from "../../shared/dictation";
+import { isActive, type DictationPlace, type DictationTarget, type DictationView } from "../../shared/dictation";
 import { dictationEvents } from "../../shared/protocol/dictation";
 import { say } from "../message";
+import type { DictationTransport } from "../state/dictation";
+import { fieldKeyOf } from "../state/dictation";
+import { ActionButton } from "./attachment-parts";
 import { useRenderContext, useSelectableText } from "../renderer/context";
 import { FONT_SMALL, MIN_TOUCH } from "../renderer/styles";
 import type { DictationRole } from "../state/dictation";
 import { dictation, dictationVersion, subscribeDictation } from "../state/dictation-instance";
-import { dictationLine, micButton } from "./dictation-logic";
+import { dictationLine, heldChoices, micButton } from "./dictation-logic";
 import { SafeIcon } from "./shared";
 
 /** The longest dictation into a text field (the daemon side drops audio beyond it). */
@@ -52,14 +59,30 @@ function useLatest<T>(value: T): { current: T } {
   return box;
 }
 
-export function MicButton({ fieldKey, name, role, target = { kind: "text" }, maxSeconds = TEXT_DICTATION_SECONDS }: { fieldKey: string; name: string; role: DictationRole; target?: DictationTarget; maxSeconds?: number }) {
-  const { theme, t, voiceTyping } = useRenderContext();
+/**
+ * The field a key names, for the daemon side to list a held dictation by (`fieldKeyOf`: the form's
+ * key, then the data path); undefined when the key is not this form's.
+ */
+export function placeOfField(context: { surfaceKey: string; agentId: string; surfaceId: string }, fieldKey: string): DictationPlace | undefined {
+  const prefix = `${context.surfaceKey}\n`;
+  return fieldKey.startsWith(prefix) ? { agentId: context.agentId, surfaceId: context.surfaceId, path: fieldKey.slice(prefix.length) } : undefined;
+}
+
+/** Starts typing by voice into the text field `fieldKey` from `role` (the button, "Record again"). */
+export function startTextDictation(input: { fieldKey: string; role: DictationRole; transport: DictationTransport; place: DictationPlace | undefined; maxSeconds?: number }): void {
+  const target: DictationTarget = input.place ? { kind: "text", place: input.place } : { kind: "text" };
+  void dictation.start({ key: input.fieldKey, role: input.role, target, transport: input.transport, maxSeconds: input.maxSeconds ?? TEXT_DICTATION_SECONDS });
+}
+
+export function MicButton({ fieldKey, name, role, maxSeconds = TEXT_DICTATION_SECONDS }: { fieldKey: string; name: string; role: DictationRole; maxSeconds?: number }) {
+  const context = useRenderContext();
+  const { theme, t, voiceTyping } = context;
   const { view, elsewhere } = useFieldDictation(fieldKey);
   const button = micButton(view, elsewhere);
   const transport = voiceTyping?.transport ?? null;
   const press = () => {
     if (!transport) return;
-    if (button.action === "start") void dictation.start({ key: fieldKey, role, target, transport, maxSeconds });
+    if (button.action === "start") startTextDictation({ fieldKey, role, transport, place: placeOfField(context, fieldKey), maxSeconds });
     else if (button.action === "stop") void dictation.stop(fieldKey);
     else if (button.action === "cancel") void dictation.cancel(fieldKey);
   };
@@ -96,8 +119,13 @@ export function MicButton({ fieldKey, name, role, target = { kind: "text" }, max
   );
 }
 
-/** The line under a field while it is dictated into, or why it failed. Nothing otherwise. */
-export function DictationLine({ fieldKey, maxSeconds = TEXT_DICTATION_SECONDS }: { fieldKey: string; maxSeconds?: number }) {
+/**
+ * The line under a field while it is dictated into, why it failed, or that a recording is held.
+ * `held`: this place offers the choices on a held recording (what was heard, then use it, record
+ * again, discard; `again` starts the new recording once the held one is thrown away). Nothing
+ * otherwise.
+ */
+export function DictationLine({ fieldKey, maxSeconds = TEXT_DICTATION_SECONDS, held }: { fieldKey: string; maxSeconds?: number; held?: { kind: "text" | "voice"; again(): void } }) {
   const { theme, t } = useRenderContext();
   const selectable = useSelectableText();
   const { view } = useFieldDictation(fieldKey);
@@ -109,8 +137,33 @@ export function DictationLine({ fieldKey, maxSeconds = TEXT_DICTATION_SECONDS }:
     const timer = setInterval(() => setTick((tick) => tick + 1), 500);
     return () => clearInterval(timer);
   }, [listening]);
-  const line = dictationLine(view, dictation.elapsedMs(fieldKey), maxSeconds);
+  const line = dictationLine(view, dictation.elapsedMs(fieldKey), maxSeconds, { choicesHere: held !== undefined });
   if (!line) return null;
+  if (view.phase === "held" && held) {
+    // What was heard: the words, or that there were none (a recording shows its own line).
+    const words = view.text?.trim() ? t("voiceTyping.heldWords", { text: view.text.trim() }) : t("voiceTyping.noSpeech");
+    return (
+      <View style={{ gap: 6, marginTop: 4 }}>
+        <Text selectable={selectable} accessibilityLiveRegion="polite" style={{ color: theme.colors.foregroundMuted, fontSize: FONT_SMALL }}>
+          {say(t, line.message)}
+        </Text>
+        {words ? (
+          <Text selectable={selectable} numberOfLines={3} style={{ color: theme.colors.foreground, fontSize: FONT_SMALL }}>
+            {words}
+          </Text>
+        ) : null}
+        <HeldChoiceRow
+          kind={held.kind}
+          onUse={() => dictation.useHeld(fieldKey)}
+          onAgain={() => {
+            dictation.discardHeld(fieldKey);
+            held.again();
+          }}
+          onDiscard={() => dictation.discardHeld(fieldKey)}
+        />
+      </View>
+    );
+  }
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginTop: 4 }}>
       {listening ? <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: theme.colors.statusDanger }} /> : null}
@@ -122,6 +175,74 @@ export function DictationLine({ fieldKey, maxSeconds = TEXT_DICTATION_SECONDS }:
         {say(t, line.message)}
       </Text>
     </View>
+  );
+}
+
+/** The three choices on a held recording (`heldChoices`), as buttons; use it is the primary one. */
+export function HeldChoiceRow({ kind, onUse, onAgain, onDiscard, disabled }: { kind: "text" | "voice"; onUse(): void; onAgain(): void; onDiscard(): void; disabled?: boolean }) {
+  const { theme, t } = useRenderContext();
+  const handlers = { use: onUse, again: onAgain, discard: onDiscard };
+  return (
+    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+      {heldChoices(kind).map((choice) => (
+        <ActionButton
+          key={choice.action}
+          icon={choice.action === "use" ? "Check" : choice.action === "again" ? "RotateCcw" : "Trash2"}
+          label={t(choice.label)}
+          hint={t(choice.hint)}
+          onPress={handlers[choice.action]}
+          theme={theme}
+          primary={choice.primary}
+          disabled={disabled}
+        />
+      ))}
+    </View>
+  );
+}
+
+/**
+ * A form drawn again asks the daemon side once for its held dictations (the app was ended while
+ * one was held) and shows each on its field.
+ */
+export function useRestoreHeld(input: { agentId: string; surfaceId: string; surfaceKey: string; transport: DictationTransport | null }): void {
+  const { agentId, surfaceId, surfaceKey, transport } = input;
+  useEffect(() => {
+    if (!transport) return undefined;
+    let live = true;
+    void transport
+      .held({ agentId, surfaceId })
+      .then(({ held }) => {
+        if (!live) return;
+        for (const entry of held) dictation.restoreHeld(fieldKeyOf(surfaceKey, entry.path), entry, transport);
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [agentId, surfaceId, surfaceKey, transport]);
+}
+
+/**
+ * The voice typing parts of an inline field (a `TextField`, the free-text row): its line and its
+ * subscription. `choices`: the field offers the choices on a held recording itself (the web,
+ * where its microphone button is); on a phone the line says to open the field. A recording
+ * started here is interrupted (held) when the field is no longer drawn.
+ */
+export function InlineDictation({ fieldKey, choices }: { fieldKey: string; choices: boolean }) {
+  const context = useRenderContext();
+  useEffect(
+    () => () => {
+      void dictation.interrupt(fieldKey, "inline");
+    },
+    [fieldKey],
+  );
+  const transport = context.voiceTyping?.transport ?? null;
+  const held = choices && transport ? { kind: "text" as const, again: () => startTextDictation({ fieldKey, role: "inline", transport, place: placeOfField(context, fieldKey) }) } : undefined;
+  return (
+    <>
+      <DictationLine fieldKey={fieldKey} {...(held ? { held } : {})} />
+      <DictationListener fieldKey={fieldKey} />
+    </>
   );
 }
 

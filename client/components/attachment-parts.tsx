@@ -4,12 +4,13 @@ import type { Theme } from "../renderer/context";
 import { FONT_BODY, FONT_SMALL, MIN_TOUCH } from "../renderer/styles";
 import { SafeIcon } from "./shared";
 
-export function ActionButton({ icon, label, onPress, theme, disabled, primary }: { icon: string; label: string; onPress(): void; theme: Theme; disabled?: boolean; primary?: boolean }) {
+export function ActionButton({ icon, label, hint, onPress, theme, disabled, primary }: { icon: string; label: string; hint?: string; onPress(): void; theme: Theme; disabled?: boolean; primary?: boolean }) {
   const color = primary ? theme.colors.accentForeground : theme.colors.foreground;
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={label}
+      accessibilityHint={hint}
       accessibilityState={{ disabled: !!disabled }}
       disabled={disabled}
       onPress={onPress}

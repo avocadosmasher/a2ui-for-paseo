@@ -59,6 +59,8 @@ interface Entry extends PendingUpload {
   /** The daemon's id once `begin` answered. */
   id: string | null;
   cancelled: boolean;
+  /** An interrupted recording: once stored it waits as held (`heldOf`), not for the field. */
+  hold: boolean;
 }
 
 const CHUNK_TRIES = 3;
@@ -77,6 +79,8 @@ export class UploadRegistry {
   private readonly entries = new Map<string, Entry[]>();
   private readonly finished = new Map<string, AttachmentRef[]>();
   private readonly previews = new Map<string, string>();
+  /** Interrupted file recordings, stored on the daemon, waiting for the user's choice (one per field). */
+  private readonly held = new Map<string, { ref: AttachmentRef; target: UploadTarget }>();
   /** Files recovered for a field after the app started again (a photo the camera took), waiting for it to be drawn. */
   private readonly offered = new Map<string, { file: PickedFile; taken?: () => void }[]>();
   private readonly listeners = new Set<() => void>();
@@ -163,8 +167,37 @@ export class UploadRegistry {
     this.changed(fieldKey);
   }
 
-  /** Uploads `file` for the field; resolves when it ended (the reference is then waiting in `take`). */
-  start(target: UploadTarget, file: PickedFile, kind: AttachmentKind, durationMs?: number): Promise<void> {
+  /**
+   * A file recording interrupted (its `VoiceInput` no longer drawn, the app in the background),
+   * stored on the daemon and held for the user's choice; null when there is none.
+   */
+  heldOf(fieldKey: string): AttachmentRef | null {
+    return this.held.get(fieldKey)?.ref ?? null;
+  }
+
+  /** Use it: the held recording waits for the field like a finished upload. */
+  useHeld(fieldKey: string): void {
+    const entry = this.held.get(fieldKey);
+    if (!entry) return;
+    this.held.delete(fieldKey);
+    this.finished.set(fieldKey, [...(this.finished.get(fieldKey) ?? []), entry.ref]);
+    this.changed(fieldKey);
+  }
+
+  /** Discard: the held recording is deleted from the daemon. */
+  discardHeld(target: Pick<UploadTarget, "transport" | "agentId" | "surfaceId" | "fieldKey">): void {
+    const entry = this.held.get(target.fieldKey);
+    if (!entry) return;
+    this.held.delete(target.fieldKey);
+    this.forget(entry.target, entry.ref.id);
+    this.changed(target.fieldKey);
+  }
+
+  /**
+   * Uploads `file` for the field; resolves when it ended (the reference is then waiting in `take`,
+   * or with `hold` as the field's held recording, `heldOf`).
+   */
+  start(target: UploadTarget, file: PickedFile, kind: AttachmentKind, durationMs?: number, options: { hold?: boolean } = {}): Promise<void> {
     this.counter += 1;
     const entry: Entry = {
       localId: `upload-${this.counter}`,
@@ -181,6 +214,7 @@ export class UploadRegistry {
       ...(durationMs !== undefined ? { durationMs } : {}),
       id: null,
       cancelled: false,
+      hold: options.hold === true,
     };
     this.entries.set(target.fieldKey, [...(this.entries.get(target.fieldKey) ?? []), entry]);
     this.changed(target.fieldKey);
@@ -277,7 +311,14 @@ export class UploadRegistry {
       const ref = finished.ref as AttachmentRef;
       if (file.previewUri) this.previews.set(ref.id, file.previewUri);
       this.entries.set(target.fieldKey, (this.entries.get(target.fieldKey) ?? []).filter((candidate) => candidate !== entry));
-      this.finished.set(target.fieldKey, [...(this.finished.get(target.fieldKey) ?? []), ref]);
+      if (entry.hold) {
+        // One held recording per field: an older one is replaced and deleted.
+        const older = this.held.get(target.fieldKey);
+        if (older) this.forget(older.target, older.ref.id);
+        this.held.set(target.fieldKey, { ref, target });
+      } else {
+        this.finished.set(target.fieldKey, [...(this.finished.get(target.fieldKey) ?? []), ref]);
+      }
       this.changed(target.fieldKey);
     } catch (error) {
       fail(thrown(error));

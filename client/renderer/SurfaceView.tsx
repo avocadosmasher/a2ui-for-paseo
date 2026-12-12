@@ -9,7 +9,7 @@ import { errorMessage } from "../../shared/eval/errors";
 import { FUNCTIONS } from "../../shared/functions/registry";
 import type { FunctionScope } from "../../shared/functions/types";
 import { isJsonObject } from "../../shared/model/json";
-import { dictationCancelRpc, dictationChunkRpc, dictationFinishRpc, dictationStartRpc, dictationStatusRpc } from "../../shared/protocol/dictation";
+import { dictationCancelRpc, dictationChunkRpc, dictationFinishRpc, dictationHeldRpc, dictationResolveRpc, dictationStartRpc, dictationStatusRpc } from "../../shared/protocol/dictation";
 import { attachmentBeginRpc, attachmentChunkRpc, attachmentFinishRpc, attachmentPreviewRpc, attachmentRemoveRpc } from "../../shared/protocol/rpc";
 import type { SurfaceRow } from "../../shared/protocol/timeline";
 import { formatTime } from "../components/datetime-text";
@@ -25,6 +25,7 @@ import { useFieldEditor } from "../state/useFieldEditor";
 import type { DictationTransport } from "../state/dictation";
 import type { UploadTransport } from "../state/uploads";
 import { useSurfaceSession } from "../state/useSurfaceSession";
+import { useRestoreHeld } from "../components/DictationButton";
 import { useVoiceTyping } from "../state/voice-typing";
 import { RenderContext, type Layout, type RenderContextValue, type Theme } from "./context";
 import { FieldEditor } from "./FieldEditor";
@@ -91,8 +92,10 @@ function useDictationTransport(): DictationTransport {
   const chunk = useRpc(dictationChunkRpc);
   const finish = useRpc(dictationFinishRpc);
   const cancel = useRpc(dictationCancelRpc);
-  const latest = useRef({ status, start, chunk, finish, cancel });
-  latest.current = { status, start, chunk, finish, cancel };
+  const resolve = useRpc(dictationResolveRpc);
+  const held = useRpc(dictationHeldRpc);
+  const latest = useRef({ status, start, chunk, finish, cancel, resolve, held });
+  latest.current = { status, start, chunk, finish, cancel, resolve, held };
   return useMemo<DictationTransport>(
     () => ({
       status: () => latest.current.status({}),
@@ -100,6 +103,8 @@ function useDictationTransport(): DictationTransport {
       chunk: (bytes) => latest.current.chunk(bytes),
       finish: (input) => latest.current.finish(input),
       cancel: (input) => latest.current.cancel(input),
+      resolve: (input) => latest.current.resolve(input),
+      held: (input) => latest.current.held(input),
     }),
     [],
   );
@@ -118,6 +123,8 @@ export function SurfaceView({ agentId, row: rawRow, theme, layout }: { agentId: 
   const inlineConflicts = useMemo(createInlineConflictRegistry, []);
   const [localError, setLocalError] = useState<readonly Message[] | null>(null);
   const surfaceKey = `${agentId}\n${row.surfaceId}`;
+  // Recordings held for this form's fields (the app was ended meanwhile) are shown again.
+  useRestoreHeld({ agentId, surfaceId: row.surfaceId, surfaceKey, transport: voiceTyping.available ? voiceTyping.transport : null });
   // Before the components below read what they kept for this form: a surface id can be used
   // again after its form was deleted, and texts kept for the old form must not show in the
   // new one (`other-text-memory.ts`). Nothing is drawn from this; it only forgets.

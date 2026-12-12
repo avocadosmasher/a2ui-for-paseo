@@ -20,6 +20,14 @@
  *
  * The device's numbers are not trusted to bound work: a chunk sent again (a retry after a lost
  * answer) is taken once, a gap is refused, and the end is built from the chunks received.
+ *
+ * Held: a recording interrupted on the device (its field closed, the app went to the background,
+ * the phone's audio engine was taken) is finished with `hold`, and a device that goes silent
+ * while recording is held the same way instead of dropped. What was heard is recognized as usual
+ * (a recording saved as a file the form does not hold yet), but the snapshot is `held`, not
+ * `done`: the device puts nothing in until the user chooses (`resolve`: use it, or throw it away,
+ * which deletes a stored recording). A held dictation is kept `heldMs` (a day), and the held
+ * dictations of a form are listed (`heldOf`) for a device that started again.
  */
 import { decodeChunk, type AttachmentRef } from "../../shared/attachments";
 import type { DictationProblem, DictationSnapshot, DictationTarget } from "../../shared/dictation";
@@ -37,6 +45,18 @@ export interface RecordingSink {
   /** Whether the form and the field take a recording now, and its length there. */
   check(target: VoiceTarget): Promise<RecordingCheck>;
   save(target: VoiceTarget, wav: Uint8Array, durationMs: number, transcript: string | null): Promise<AttachmentRef>;
+  /** Deletes a stored recording the user threw away (held, never put in the form). */
+  remove(target: VoiceTarget, id: string): Promise<void>;
+}
+
+/** A held dictation, as `heldOf` lists it. */
+export interface HeldInfo {
+  sessionId: string;
+  kind: "text" | "voice";
+  path: string;
+  text: string;
+  ref?: AttachmentRef;
+  durationMs?: number;
 }
 
 export interface SessionResult {
@@ -47,6 +67,8 @@ export interface SessionResult {
 
 export const DICTATION_IDLE_MS = 60_000;
 export const DICTATION_RETAIN_MS = 10 * 60_000;
+/** How long a held dictation waits for the user's choice. */
+export const DICTATION_HELD_MS = 24 * 60 * 60_000;
 /** The longest dictation into a text field. */
 export const MAX_TEXT_DICTATION_SECONDS = 300;
 /** How long the recognizer may take for the final text after the device finished. */
@@ -77,6 +99,8 @@ interface Session {
   /** The recognizer gave up (a recording goes on without it). */
   failure: DictationProblem | null;
   finishing: boolean;
+  /** Finished as held (interrupted on the device, or the device went silent). */
+  hold: boolean;
   lastActivity: number;
   endedAt: number | null;
   listeners: Set<(snapshot: DictationSnapshot) => void>;
@@ -89,6 +113,7 @@ export class DictationSessions {
   private readonly now: () => number;
   private readonly idleMs: number;
   private readonly retainMs: number;
+  private readonly heldMs: number;
   private readonly maxTextSeconds: number;
   private readonly finishTimeoutMs: number;
   private readonly maxSessions: number;
@@ -97,11 +122,12 @@ export class DictationSessions {
   constructor(
     private readonly engine: DictationEngine,
     private readonly enabled: () => boolean,
-    options: { now?: () => number; idleMs?: number; retainMs?: number; maxTextSeconds?: number; finishTimeoutMs?: number; maxSessions?: number; maxPerForm?: number } = {},
+    options: { now?: () => number; idleMs?: number; retainMs?: number; heldMs?: number; maxTextSeconds?: number; finishTimeoutMs?: number; maxSessions?: number; maxPerForm?: number } = {},
   ) {
     this.now = options.now ?? Date.now;
     this.idleMs = options.idleMs ?? DICTATION_IDLE_MS;
     this.retainMs = options.retainMs ?? DICTATION_RETAIN_MS;
+    this.heldMs = options.heldMs ?? DICTATION_HELD_MS;
     this.maxTextSeconds = options.maxTextSeconds ?? MAX_TEXT_DICTATION_SECONDS;
     this.finishTimeoutMs = options.finishTimeoutMs ?? DICTATION_FINISH_TIMEOUT_MS;
     this.maxSessions = options.maxSessions ?? MAX_DICTATIONS;
@@ -149,6 +175,7 @@ export class DictationSessions {
       finishTimer: null,
       failure: null,
       finishing: false,
+      hold: false,
       lastActivity: this.now(),
       endedAt: null,
       listeners: new Set(),
@@ -193,13 +220,17 @@ export class DictationSessions {
     return { ok: true };
   }
 
-  /** No chunk after `finalSeq` (-1: none was sent). The result follows as a snapshot. */
-  finish(id: string, finalSeq: number): SessionResult {
+  /**
+   * No chunk after `finalSeq` (-1: none was sent). The result follows as a snapshot: `done`, or
+   * `held` with `hold` (the recording was interrupted on the device).
+   */
+  finish(id: string, finalSeq: number, hold = false): SessionResult {
     const session = this.sessions.get(id);
     if (!session || session.endedAt !== null) return { ok: false, reason: "no_session" };
     if (session.snapshot.state === "failed") return { ok: false, reason: session.snapshot.reason ?? "failed" };
     if (!Number.isInteger(finalSeq) || finalSeq < -1 || finalSeq > MAX_CHUNK_SEQ) return { ok: false, reason: "failed", detail: "No such chunk number." };
     if (session.finishing) return { ok: true };
+    session.hold = hold;
     session.finishing = true;
     session.lastActivity = this.now();
     session.finishingAt = this.now();
@@ -216,6 +247,45 @@ export class DictationSessions {
     session.listeners.clear();
     this.clearTimer(session);
     if (session.endedAt === null) attempt(() => session.stream?.cancel());
+  }
+
+  /**
+   * The user's choice on a held dictation: `use` (the device put it in) forgets it; otherwise a
+   * stored recording is deleted too (it was never in the form).
+   */
+  async resolve(id: string, use: boolean): Promise<SessionResult> {
+    const session = this.sessions.get(id);
+    if (!session || session.snapshot.state !== "held") return { ok: false, reason: "no_session" };
+    this.sessions.delete(id);
+    session.listeners.clear();
+    const ref = session.snapshot.ref;
+    if (!use && ref && session.target.kind === "voice" && session.sink) {
+      try {
+        await session.sink.remove(session.target, ref.id);
+      } catch (error) {
+        console.error("[a2ui-for-paseo] voice typing: could not delete a discarded recording:", error);
+      }
+    }
+    return { ok: true };
+  }
+
+  /** The held dictations of one form (by the place their device named), oldest first. */
+  heldOf(agentId: string, surfaceId: string): HeldInfo[] {
+    const out: HeldInfo[] = [];
+    for (const session of this.sessions.values()) {
+      const place = session.target.place;
+      const snapshot = session.snapshot;
+      if (snapshot.state !== "held" || !place || place.agentId !== agentId || place.surfaceId !== surfaceId) continue;
+      out.push({
+        sessionId: session.id,
+        kind: session.target.kind,
+        path: place.path,
+        text: snapshot.text,
+        ...(snapshot.ref ? { ref: snapshot.ref } : {}),
+        ...(snapshot.durationMs !== undefined ? { durationMs: snapshot.durationMs } : {}),
+      });
+    }
+    return out;
   }
 
   /** Sends the dictation's snapshot now and on every change; returns the unsubscribe function. */
@@ -235,7 +305,8 @@ export class DictationSessions {
     const now = this.now();
     for (const session of [...this.sessions.values()]) {
       if (session.endedAt !== null) {
-        if (now - session.endedAt > this.retainMs) this.sessions.delete(session.id);
+        const keep = session.snapshot.state === "held" ? this.heldMs : this.retainMs;
+        if (now - session.endedAt > keep) this.sessions.delete(session.id);
       } else if (session.finishing) {
         // The finish timeout ends a recognizer that does not answer; this reclaims one stuck
         // beyond it (saving the recording, say, never came back).
@@ -244,6 +315,15 @@ export class DictationSessions {
           this.end(session, failed({ reason: "failed", detail: "The dictation did not finish." }));
         }
       } else if (now - session.lastActivity > this.idleMs) {
+        if (session.bytes > 0 && session.snapshot.state !== "failed") {
+          // The device went silent while recording (the app was ended, the connection lost):
+          // what it sent is held for the user, like an interruption on the device.
+          session.hold = true;
+          session.finishing = true;
+          session.finishingAt = now;
+          void this.complete(session, session.lastSeq);
+          continue;
+        }
         attempt(() => session.stream?.cancel());
         this.end(session, NO_SESSION);
       }
@@ -319,8 +399,9 @@ export class DictationSessions {
     }
     if (session.endedAt !== null || this.sessions.get(session.id) !== session) return;
     const target = session.target;
+    const durationMs = pcmDurationMs(session.bytes);
     if (target.kind === "text") {
-      this.end(session, text === null ? failed(session.failure ?? { reason: "failed" }) : { state: "done", text });
+      this.end(session, text === null ? failed(session.failure ?? { reason: "failed" }) : session.hold ? { state: "held", text, durationMs } : { state: "done", text });
       return;
     }
     // The chunks received, in their order (they arrive in order), up to `finalSeq` and the
@@ -345,7 +426,7 @@ export class DictationSessions {
       // Reclaimed by the sweep meanwhile: the device was told; the file stays like any unsent one.
       if (session.endedAt !== null) return;
       const note = session.failure ? { reason: "no_transcript", ...(session.failure.detail ? { detail: session.failure.detail } : {}) } : {};
-      this.end(session, { state: "done", text: transcript ?? "", ref, ...note });
+      this.end(session, session.hold ? { state: "held", text: transcript ?? "", ref, durationMs: ref.durationMs ?? durationMs, ...note } : { state: "done", text: transcript ?? "", ref, ...note });
     } catch (error) {
       if (session.endedAt === null) this.end(session, failed(problemOf(error, "not_stored")));
     }

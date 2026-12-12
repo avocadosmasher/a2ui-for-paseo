@@ -51,5 +51,8 @@ export function recordingSink(surfaces: SurfaceStore, paseo: PaseoApi, files: At
         throw error;
       }
     },
+    async remove(target, id): Promise<void> {
+      await files.remove(target.agentId, target.surfaceId, id);
+    },
   };
 }

@@ -5,7 +5,7 @@
  * asks while the setting is on.
  */
 import type { PluginServerContext } from "@getpaseo/plugin/server";
-import { dictationCancelRpc, dictationChunkRpc, dictationEvents, dictationFinishRpc, dictationStartRpc, dictationStatusRpc } from "../../shared/protocol/dictation";
+import { dictationCancelRpc, dictationChunkRpc, dictationEvents, dictationFinishRpc, dictationHeldRpc, dictationResolveRpc, dictationStartRpc, dictationStatusRpc } from "../../shared/protocol/dictation";
 import { voiceTypingSettings } from "../../shared/voice-typing-settings";
 import type { AttachmentStore } from "../attachments/store";
 import type { SurfaceStore } from "../surfaces/store";
@@ -47,7 +47,9 @@ export function registerDictation(server: PluginServerContext, surfaces: Surface
     return sessions.start(input.sessionId, input.target, input.target.kind === "voice" ? recordingSink(surfaces, paseo, files) : undefined);
   });
   server.handle(dictationChunkRpc, (input) => sessions.chunk(input));
-  server.handle(dictationFinishRpc, (input) => sessions.finish(input.sessionId, input.finalSeq));
+  server.handle(dictationFinishRpc, (input) => sessions.finish(input.sessionId, input.finalSeq, input.hold === true));
+  server.handle(dictationResolveRpc, (input) => sessions.resolve(input.sessionId, input.use));
+  server.handle(dictationHeldRpc, (input) => ({ held: sessions.heldOf(input.agentId, input.surfaceId) }));
   server.handle(dictationCancelRpc, (input) => {
     sessions.cancel(input.sessionId);
     return { ok: true };

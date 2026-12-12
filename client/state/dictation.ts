@@ -26,6 +26,13 @@
  * waiting for the words), the recording goes to `keep` (an upload through `attachment.*`)
  * without its words, and the line says why (`salvaged`).
  *
+ * An interrupted recording is held, never written or sent by itself (`interrupt`, also for the
+ * app going to the background and the audio engine taken away): the recorder stops at once, the
+ * rest of the audio goes out, and the daemon side recognizes it and keeps it as `held`. The field
+ * says so; the user then uses it (`useHeld`: the words go in through the writers, a recording is
+ * adopted), records again, or discards it (`discardHeld`). A device that started again gets the
+ * held dictations of a form from the daemon side (`restoreHeld`).
+ *
  * One dictation holds the microphone at a time (`holder`); the field it belongs to is read-only
  * while it runs, and the final text is written once (`bindWriter`): by the writer of the place
  * that started it (the large editor, at its caret) when it is drawn, else by the field's other
@@ -47,7 +54,7 @@ import {
   type DictationTarget,
   type DictationView,
 } from "../../shared/dictation";
-import type { DictationRpcResult } from "../../shared/protocol/dictation";
+import type { DictationRpcResult, HeldDictation } from "../../shared/protocol/dictation";
 import { DICTATION_CHUNK_BYTES, PcmChunker } from "../../shared/pcm";
 import type { PcmRecorder, RecordedAudio } from "../media/types";
 import { ChunkFailure, ChunkSender } from "./dictation-send";
@@ -57,8 +64,12 @@ export interface DictationTransport {
   status(): Promise<{ available: boolean; reason?: string; detail?: string }>;
   start(input: { sessionId: string; target: DictationTarget }): Promise<DictationRpcResult>;
   chunk(bytes: Uint8Array): Promise<DictationRpcResult>;
-  finish(input: { sessionId: string; finalSeq: number }): Promise<DictationRpcResult>;
+  finish(input: { sessionId: string; finalSeq: number; hold?: boolean }): Promise<DictationRpcResult>;
   cancel(input: { sessionId: string }): Promise<DictationRpcResult>;
+  /** The user's choice on a held dictation. */
+  resolve(input: { sessionId: string; use: boolean }): Promise<DictationRpcResult>;
+  /** The held dictations of a form (a device that started again). */
+  held(input: { agentId: string; surfaceId: string }): Promise<{ held: HeldDictation[] }>;
 }
 
 /**
@@ -197,7 +208,8 @@ export class DictationController {
     keep?: (audio: RecordedAudio) => void;
   }): Promise<DictationView> {
     const existing = this.sessions.get(input.key);
-    if (existing && isActive(existing.view)) return existing.view;
+    // Running, or held: a held recording is used or discarded first, never replaced.
+    if (existing && (isActive(existing.view) || existing.view.phase === "held")) return existing.view;
     const session: Session = {
       key: input.key,
       id: newSessionId(),
@@ -229,8 +241,8 @@ export class DictationController {
     const recorder = this.deps.createRecorder(input.role === "voice");
     if (!recorder) return this.refuse(session, { reason: "no_microphone" });
     session.recorder = recorder;
-    // Going to the background while it starts stops it too (on a phone the OS takes the microphone).
-    session.cleanups.push(this.deps.onBackground(() => void this.stop(session.key)));
+    // Going to the background holds it (on a phone the OS takes the microphone); while it starts, cancels it.
+    session.cleanups.push(this.deps.onBackground(() => void this.hold(session)));
     session.opening = true;
     try {
       await this.open(session, recorder);
@@ -284,7 +296,7 @@ export class DictationController {
       recorder.onData((chunk) => {
         for (const part of session.chunker.push(chunk)) sender.push(part);
       }),
-      recorder.onInterrupted(() => void this.stop(session.key)),
+      recorder.onInterrupted(() => void this.hold(session)),
     );
     try {
       await recorder.start();
@@ -337,6 +349,121 @@ export class DictationController {
     if (phaseOf(session) !== "stopping") return;
     if (!finished.ok) return this.fail(session, problemOfResult(finished, "failed"));
     this.step(session, { type: "sent" });
+  }
+
+  /**
+   * The recording of `key` was interrupted: its field closed (the editor's card or page, the field
+   * no longer drawn). Only a dictation started from `role` when given (closing the editor leaves a
+   * dictation of the inline field alone). One while listening is held; one still starting is
+   * cancelled (nothing was recorded); otherwise nothing changes.
+   */
+  async interrupt(key: string, role?: DictationRole): Promise<void> {
+    const session = this.sessions.get(key);
+    if (!session || (role !== undefined && session.role !== role)) return;
+    await this.hold(session);
+  }
+
+  /**
+   * Holds the session: the recorder stops at once (its audio counts), the rest is sent, and the
+   * daemon side is asked to hold what it heard (`finish` with `hold`); its `held` snapshot comes
+   * on the subscription. Nothing is written. A failure on the way ends it like a stop's would (a
+   * `VoiceInput` recording is kept by `rescue`).
+   */
+  private async hold(session: Session): Promise<void> {
+    if (this.sessions.get(session.key) !== session) return;
+    if (session.view.phase === "starting") {
+      this.step(session, { type: "hold" });
+      this.release(session);
+      return;
+    }
+    if (session.view.phase !== "listening") return;
+    this.step(session, { type: "hold" });
+    await this.stopRecorder(session);
+    this.release(session);
+    const sender = session.sender!;
+    const rest = session.chunker.flush();
+    if (rest) sender.push(rest);
+    let finalSeq: number;
+    try {
+      finalSeq = await sender.drain();
+    } catch (error) {
+      if (phaseOf(session) === "holding") await this.fail(session, error instanceof ChunkFailure ? error.problem : { reason: "daemon", detail: detailOf(error) });
+      return;
+    }
+    if (phaseOf(session) !== "holding") return;
+    let finished: DictationRpcResult;
+    try {
+      finished = await session.transport.finish({ sessionId: session.id, finalSeq, hold: true });
+    } catch (error) {
+      finished = { ok: false, reason: "daemon", detail: detailOf(error) };
+    }
+    if (phaseOf(session) !== "holding") return;
+    if (!finished.ok) await this.fail(session, problemOfResult(finished, "failed"));
+  }
+
+  /** Use it: the held words go into the field (its writers), a held recording to the field (`adopt`). */
+  useHeld(key: string): void {
+    const session = this.sessions.get(key);
+    if (!session || session.view.phase !== "held") return;
+    this.step(session, { type: "use" });
+    this.deliver(session);
+    this.tellResolve(session, true);
+  }
+
+  /** Discard: nothing goes in; the daemon side throws it away (and deletes a stored recording); the line goes. */
+  discardHeld(key: string): void {
+    const session = this.sessions.get(key);
+    if (!session || session.view.phase !== "held") return;
+    this.step(session, { type: "discard" });
+    this.tellResolve(session, false);
+    this.forget(key);
+  }
+
+  /**
+   * A held dictation the daemon side listed for this field after the device started again: shown
+   * as held, unless the field already has a dictation here.
+   */
+  restoreHeld(key: string, held: Pick<HeldDictation, "sessionId" | "kind" | "text" | "ref" | "durationMs">, transport: DictationTransport): void {
+    if (this.sessions.has(key)) return;
+    const view: DictationView = {
+      phase: "held",
+      partial: held.text,
+      text: held.text,
+      problem: null,
+      ...(held.ref ? { ref: held.ref as AttachmentRef } : {}),
+      ...(held.durationMs !== undefined ? { heldMs: held.durationMs } : {}),
+    };
+    this.sessions.set(key, {
+      key,
+      id: held.sessionId,
+      role: held.kind === "voice" ? "voice" : "editor",
+      target: { kind: "text" },
+      transport,
+      maxSeconds: 0,
+      view,
+      recorder: null,
+      opening: false,
+      stopping: null,
+      audio: null,
+      keep: null,
+      rescuing: false,
+      daemonOpen: true,
+      told: false,
+      chunker: new PcmChunker(DICTATION_CHUNK_BYTES),
+      sender: null,
+      startedAt: 0,
+      previewUri: null,
+      delivered: false,
+      cleanups: [],
+    });
+    this.changed();
+  }
+
+  /** Tells the daemon side the user's choice on a held dictation, once. */
+  private tellResolve(session: Session, use: boolean): void {
+    if (!session.daemonOpen || session.told) return;
+    session.told = true;
+    void session.transport.resolve({ sessionId: session.id, use }).catch(() => undefined);
   }
 
   /** Stops the recorder once (`stop` and a rescue may both ask) and keeps what it handed over. */
@@ -430,7 +557,7 @@ export class DictationController {
     if (!session || session.id !== sessionId) return;
     // The daemon side failed a recording (it could not store it, it lost the dictation): the
     // device's copy goes as an upload.
-    if (snapshot.state === "failed" && session.keep && snapshot.reason !== "empty" && (session.view.phase === "listening" || session.view.phase === "stopping" || session.view.phase === "transcribing")) {
+    if (snapshot.state === "failed" && session.keep && snapshot.reason !== "empty" && (session.view.phase === "listening" || session.view.phase === "stopping" || session.view.phase === "transcribing" || session.view.phase === "holding")) {
       void this.rescue(session, { reason: reasonOf(snapshot.reason, "failed"), ...(snapshot.detail ? { detail: snapshot.detail } : {}) });
       return;
     }
@@ -441,7 +568,8 @@ export class DictationController {
     // The daemon side ended it (its limit, an error), maybe while this device still recorded.
     if (!isActive(after)) this.release(session);
     if (after.phase === "done") this.deliver(session);
-    if (!isActive(after)) this.dropPreview(session);
+    // A held recording keeps the copy made here for playback until the user chose.
+    if (!isActive(after) && after.phase !== "held") this.dropPreview(session);
     this.changed();
   }
 
@@ -541,7 +669,7 @@ export class DictationController {
     const next = dictationStep(session.view, event);
     if (next === session.view) return;
     session.view = next;
-    if (!isActive(next)) this.dropPreview(session);
+    if (!isActive(next) && next.phase !== "held") this.dropPreview(session);
     this.changed();
   }
 

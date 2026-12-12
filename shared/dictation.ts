@@ -60,14 +60,31 @@ export interface DictationProblem {
 }
 
 /**
+ * The field a dictation belongs to: the form and the data path. The daemon side lists the held
+ * dictations of a form by it, so a device that started again shows them on their fields.
+ */
+export interface DictationPlace {
+  agentId: string;
+  surfaceId: string;
+  path: string;
+}
+
+/**
  * What a dictation is for: text typed into a field, or a `VoiceInput` recording that is saved
  * on the daemon as WAV with its transcript.
  */
-export type DictationTarget = { kind: "text" } | { kind: "voice"; agentId: string; surfaceId: string; componentId: string; maxSeconds: number };
+export type DictationTarget =
+  | { kind: "text"; place?: DictationPlace }
+  | { kind: "voice"; agentId: string; surfaceId: string; componentId: string; maxSeconds: number; place?: DictationPlace };
 
 /** The daemon side's state of one dictation, as the subscription sends it (whole, every time). */
 export interface DictationSnapshot {
-  state: "listening" | "transcribing" | "done" | "failed";
+  /**
+   * `held`: the recording was interrupted (its field closed, the app went to the background, the
+   * device went silent); what was heard (and a `VoiceInput` recording, stored as a file the form
+   * does not hold yet) waits for the user to use it or throw it away.
+   */
+  state: "listening" | "transcribing" | "done" | "failed" | "held";
   /** What was heard so far (`listening`, `transcribing`), or the final text (`done`). */
   text: string;
   /** A `VoiceInput` recording, stored (`done`). */
@@ -75,9 +92,15 @@ export interface DictationSnapshot {
   /** `failed`: why. `done`: a note (`no_transcript`). */
   reason?: string;
   detail?: string;
+  /** `held`: the length of the audio heard. */
+  durationMs?: number;
 }
 
-export type DictationPhase = "idle" | "starting" | "listening" | "stopping" | "transcribing" | "done" | "failed" | "cancelled";
+/**
+ * `holding`: interrupted, stopped, waiting for the daemon side to hold what was heard. `held`:
+ * held, waiting for the user's choice (use it, record again, discard it); nothing was written.
+ */
+export type DictationPhase = "idle" | "starting" | "listening" | "stopping" | "transcribing" | "holding" | "held" | "done" | "failed" | "cancelled";
 
 export interface DictationView {
   phase: DictationPhase;
@@ -90,6 +113,8 @@ export interface DictationView {
   ref?: AttachmentRef;
   /** `done` with something to say (a recording saved without its words). */
   note?: DictationProblem;
+  /** `held`: the length of the audio heard. */
+  heldMs?: number;
 }
 
 export const DICTATION_IDLE: DictationView = { phase: "idle", partial: "", text: null, problem: null };
@@ -103,19 +128,39 @@ export type DictationEvent =
   | { type: "sent" }
   | { type: "final"; text: string; ref?: AttachmentRef; note?: DictationProblem }
   | { type: "error"; problem: DictationProblem }
-  | { type: "cancel" };
+  | { type: "cancel" }
+  /** The recording was interrupted (its field closed, the app went to the background, the engine was taken). */
+  | { type: "hold" }
+  /** The daemon side holds what was heard. */
+  | { type: "held"; text: string; ref?: AttachmentRef; durationMs?: number }
+  /** The user's choice on a held recording. */
+  | { type: "use" }
+  | { type: "discard" };
 
 const TERMINAL: readonly DictationPhase[] = ["done", "failed", "cancelled"];
 
-/** Recording, sending or waiting for the text. */
+/** Recording, sending or waiting for the text (or for the daemon side to hold it). */
 export function isActive(view: DictationView): boolean {
-  return view.phase === "starting" || view.phase === "listening" || view.phase === "stopping" || view.phase === "transcribing";
+  return view.phase === "starting" || view.phase === "listening" || view.phase === "stopping" || view.phase === "transcribing" || view.phase === "holding";
+}
+
+/** A note for words that came back empty into a text field (a recording shows its own line). */
+function emptyNote(text: string, ref: AttachmentRef | undefined): DictationProblem | undefined {
+  return !ref && text.trim() === "" ? { reason: "no_speech" } : undefined;
 }
 
 /** The next state; an event that does not fit the state changes nothing (the same object). */
 export function dictationStep(view: DictationView, event: DictationEvent): DictationView {
   if (event.type === "start") return view.phase === "idle" || TERMINAL.includes(view.phase) ? { ...DICTATION_IDLE, phase: "starting" } : view;
   if (TERMINAL.includes(view.phase) || view.phase === "idle") return view;
+  // Held: only the user's choice moves it.
+  if (view.phase === "held") {
+    if (event.type === "discard") return { ...view, phase: "cancelled" };
+    if (event.type !== "use") return view;
+    const text = view.text ?? "";
+    const note = emptyNote(text, view.ref);
+    return { ...view, phase: "done", text, ...(note ? { note } : {}) };
+  }
   switch (event.type) {
     case "started":
       return view.phase === "starting" ? { ...view, phase: "listening" } : view;
@@ -131,13 +176,29 @@ export function dictationStep(view: DictationView, event: DictationEvent): Dicta
     case "final": {
       if (view.phase === "starting") return view;
       // Empty words into a text field are said, not silently dropped (a recording shows its own line).
-      const note = event.note ?? (!event.ref && event.text.trim() === "" ? { reason: "no_speech" as const } : undefined);
+      const note = event.note ?? emptyNote(event.text, event.ref);
       return { ...view, phase: "done", text: event.text, partial: event.text, ...(event.ref ? { ref: event.ref } : {}), ...(note ? { note } : {}) };
     }
     case "error":
       return { ...view, phase: "failed", problem: event.problem };
     case "cancel":
       return { ...view, phase: "cancelled" };
+    case "hold":
+      if (view.phase === "starting") return { ...view, phase: "cancelled" };
+      return view.phase === "listening" ? { ...view, phase: "holding" } : view;
+    case "held":
+      if (view.phase !== "holding" && view.phase !== "listening") return view;
+      return {
+        ...view,
+        phase: "held",
+        text: event.text,
+        partial: event.text,
+        ...(event.ref ? { ref: event.ref } : {}),
+        ...(event.durationMs !== undefined ? { heldMs: event.durationMs } : {}),
+      };
+    case "use":
+    case "discard":
+      return view;
   }
 }
 
@@ -160,6 +221,8 @@ export function fromSnapshot(view: DictationView, snapshot: DictationSnapshot): 
       });
     case "failed":
       return dictationStep(view, { type: "error", problem: { reason: reasonOf(snapshot.reason), ...(snapshot.detail ? { detail: snapshot.detail } : {}) } });
+    case "held":
+      return dictationStep(view, { type: "held", text: snapshot.text, ...(snapshot.ref ? { ref: snapshot.ref } : {}), ...(snapshot.durationMs !== undefined ? { durationMs: snapshot.durationMs } : {}) });
   }
 }
 

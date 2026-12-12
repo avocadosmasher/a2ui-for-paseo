@@ -44,7 +44,7 @@ import {
   type OtherView,
   type Step,
 } from "./open-choice-logic";
-import { DictationLine, DictationListener, MicButton, useDictationWriter, useFieldDictation } from "./DictationButton";
+import { InlineDictation, MicButton, useDictationWriter, useFieldDictation } from "./DictationButton";
 import { dictatable } from "./dictation-logic";
 import { PressField } from "./PressField";
 import { boundPath, CheckMessages, SafeIcon, useFailingChecks, useInputName, useQuestionTitle, useShownLabel } from "./shared";
@@ -305,8 +305,7 @@ export function OpenChoicePickerComponent({ def, scope, a11y }: ComponentProps) 
           />
         </Pressable>
       </View>
-      {fieldKey !== null ? <DictationLine fieldKey={fieldKey} /> : null}
-      {fieldKey !== null ? <DictationListener fieldKey={fieldKey} /> : null}
+      {fieldKey !== null ? <InlineDictation fieldKey={fieldKey} choices={micShown} /> : null}
       <CheckMessages failures={failures} visible={showAllErrors || (path !== null && touchedPaths.has(path))} />
     </View>
   );

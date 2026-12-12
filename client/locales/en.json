@@ -362,7 +362,19 @@
       "no_speech": "(no speech recognised) Nothing was written into the field. {{detail}}"
     },
     "transcript": "Transcript: {{text}}",
-    "noSpeech": "Transcript: (no speech recognised)"
+    "noSpeech": "Transcript: (no speech recognised)",
+    "heldHint": "A recording is on hold in this field. Use it, record again or discard it first.",
+    "holding": "Recording stopped. Keeping what was recorded…",
+    "held": "Recording on hold ({{length}}): it was interrupted. Nothing was put in yet.",
+    "heldOpen": "Recording on hold ({{length}}): it was interrupted. Tap the field to use it, record again or discard it.",
+    "heldWords": "Heard so far: {{text}}",
+    "useHeld": "Use it",
+    "useHeldHint": "Puts the words heard so far into the field at the cursor.",
+    "useHeldVoiceHint": "Keeps the recording so far as the answer, with its words.",
+    "recordAgain": "Record again",
+    "recordAgainHint": "Throws the held recording away and starts a new one.",
+    "discardHeld": "Discard",
+    "discardHeldHint": "Throws the held recording away. Nothing is put in."
   },
   "time": {
     "hourCycle": "12",

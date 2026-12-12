@@ -99,6 +99,11 @@ function fakeTransport(
       calls.push({ name: "cancel", input });
       return { ok: true };
     },
+    resolve: async (input) => {
+      calls.push({ name: "resolve", input });
+      return { ok: true };
+    },
+    held: async () => ({ held: [] }),
   };
   return { transport, calls, chunks };
 }
@@ -241,17 +246,19 @@ describe("a dictation into a text field", () => {
     expect(await controller.start({ key: "b", role: "inline", target: TEXT, transport, maxSeconds: 300 })).toMatchObject({ phase: "failed", problem: { reason: "busy" } });
   });
 
-  it("stops when the app goes to the background, or when the engine is taken away", async () => {
+  it("stops at once and is held (not written) when the app goes to the background, or when the engine is taken away", async () => {
     const first = setup();
     await first.controller.start({ key: "f", role: "inline", target: TEXT, transport: fakeTransport().transport, maxSeconds: 300 });
     first.goBackground();
     await flush();
     expect(first.mic.state.stopped).toBe(true);
+    expect(first.controller.viewOf("f").phase).toBe("holding");
     const second = setup();
     await second.controller.start({ key: "f", role: "inline", target: TEXT, transport: fakeTransport().transport, maxSeconds: 300 });
     second.mic.interrupt();
     await flush();
     expect(second.mic.state.stopped).toBe(true);
+    expect(second.controller.viewOf("f").phase).toBe("holding");
   });
 
   it("a cancel throws the dictation away on both sides", async () => {

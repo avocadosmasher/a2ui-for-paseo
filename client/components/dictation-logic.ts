@@ -5,6 +5,7 @@
 import type { AttachmentRef } from "../../shared/attachments";
 import type { DictationProblem, DictationReason, DictationView } from "../../shared/dictation";
 import { msg, type Message, type MessageKey } from "../message";
+import { formatDuration } from "../../shared/attachments";
 import { recordingClock } from "./attachment-logic";
 
 /**
@@ -37,6 +38,10 @@ export function micButton(view: DictationView, elsewhere: boolean): MicButton {
     case "stopping":
     case "transcribing":
       return { icon: "X", label: "voiceTyping.cancel", hint: "voiceTyping.cancelHint", disabled: false, action: "cancel" };
+    // A recording is held (or being held): the choice on it comes first (`heldChoices`).
+    case "holding":
+    case "held":
+      return { icon: "Mic", label: "voiceTyping.start", hint: "voiceTyping.heldHint", disabled: true, action: "none" };
     default:
       return elsewhere
         ? { icon: "Mic", label: "voiceTyping.start", hint: "voiceTyping.elsewhere", disabled: true, action: "none" }
@@ -67,10 +72,18 @@ export function problemMessage(problem: DictationProblem): Message {
   return msg(REASON_KEYS[problem.reason], { detail: problem.detail ?? "" });
 }
 
-/** The line under the field: the clock and what was heard, the recognizing, or why it failed. */
-export function dictationLine(view: DictationView, elapsedMs: number, maxSeconds: number): { message: Message; danger: boolean } | null {
+/**
+ * The line under the field: the clock and what was heard, the recognizing, why it failed, or that
+ * a recording is held. `choicesHere`: the held recording's choices are drawn next to the line;
+ * otherwise the line says to open the field for them (a phone's field opens its card).
+ */
+export function dictationLine(view: DictationView, elapsedMs: number, maxSeconds: number, options: { choicesHere?: boolean } = {}): { message: Message; danger: boolean } | null {
   const clock = recordingClock(elapsedMs, maxSeconds);
   switch (view.phase) {
+    case "holding":
+      return { message: msg("voiceTyping.holding"), danger: false };
+    case "held":
+      return { message: msg(options.choicesHere ? "voiceTyping.held" : "voiceTyping.heldOpen", { length: formatDuration(view.heldMs ?? 0) }), danger: false };
     case "listening":
       return view.partial ? { message: msg("voiceTyping.heard", { clock, text: view.partial }), danger: false } : { message: msg("voiceTyping.listening", { clock }), danger: false };
     case "stopping":
@@ -93,4 +106,25 @@ export function dictationLine(view: DictationView, elapsedMs: number, maxSeconds
 export function transcriptLine(ref: AttachmentRef): Message | null {
   if (ref.transcript === undefined) return null;
   return ref.transcript.trim() === "" ? msg("voiceTyping.noSpeech") : msg("voiceTyping.transcript", { text: ref.transcript });
+}
+
+/** One choice on a held recording. */
+export interface HeldChoice {
+  action: "use" | "again" | "discard";
+  label: MessageKey;
+  hint: MessageKey;
+  primary: boolean;
+}
+
+/**
+ * The choices on a recording held because its field closed: use it (a text field gets the words
+ * heard so far at the cursor; a `VoiceInput` keeps the recording so far as its answer), record
+ * again (the held one is thrown away), or discard it.
+ */
+export function heldChoices(kind: "text" | "voice"): HeldChoice[] {
+  return [
+    { action: "use", label: "voiceTyping.useHeld", hint: kind === "voice" ? "voiceTyping.useHeldVoiceHint" : "voiceTyping.useHeldHint", primary: true },
+    { action: "again", label: "voiceTyping.recordAgain", hint: "voiceTyping.recordAgainHint", primary: false },
+    { action: "discard", label: "voiceTyping.discardHeld", hint: "voiceTyping.discardHeldHint", primary: false },
+  ];
 }
