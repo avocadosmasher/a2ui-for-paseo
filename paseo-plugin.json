@@ -1,12 +1,12 @@
 {
   "id": "a2ui-for-paseo",
   "name": "A2UI for Paseo",
-  "description": "Agents ask you several decisions at once as an A2UI form in the chat, on desktop and phone.",
+  "description": "Agents ask you several decisions at once as an A2UI form in the chat, with attachments and voice notes, on desktop and phone.",
   "icon": "assets/icon.png",
   "translations": {
     "ko": {
       "name": "A2UI for Paseo",
-      "description": "에이전트가 여러 결정을 한 번에 묻는 A2UI 양식을 대화에 띄웁니다. PC와 휴대폰에서 모두 쓸 수 있습니다."
+      "description": "에이전트가 여러 결정을 한 번에 묻는 A2UI 양식을 대화에 띄웁니다. 첨부 파일과 음성 메모도 받으며, PC와 휴대폰에서 모두 쓸 수 있습니다."
     }
   },
   "media": [
@@ -15,8 +15,13 @@
     "assets/screenshots/03-agent-changes.png",
     "assets/screenshots/04-conflict.png",
     "assets/screenshots/05-large-editor.png",
+    "assets/screenshots/15-style-preview.png",
+    "assets/screenshots/16-date-range.png",
+    "assets/screenshots/17-attachments-voice.png",
+    "assets/screenshots/19-voice-review.png",
     "assets/screenshots/06-phone-form.png",
     "assets/screenshots/07-phone-form-continued.png",
+    "assets/screenshots/18-phone-dock.png",
     "assets/screenshots/08-phone-large-editor.png",
     "assets/screenshots/09-phone-date-picker.png",
     "assets/screenshots/10-phone-date-form.png",
