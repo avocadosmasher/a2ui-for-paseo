@@ -1105,7 +1105,7 @@ Photos, Camera and File.
 | Platform | Photos / Camera / File | Images downscaled | Voice | Playback |
 | --- | --- | --- | --- | --- |
 | Desktop app (Electron), browsers | `<input type="file">` (`accept` per field; the camera through `capture`, offered only on a touch device), several files at once | canvas, JPEG, 2000 px long side | `getUserMedia` + Web Audio, 16 kHz PCM (`createWebPcmRecorder`), WAV written by the daemon | HTML audio: the device's own WAV copy, else the stored file fetched (`attachment.audio`) as an object URL |
-| Android | `ExponentImagePicker.launchImageLibraryAsync` / `launchCameraAsync` (+ `requestCameraPermissionsAsync`), `ExpoDocumentPicker.getDocumentAsync`, bytes through `new FileSystem.FileSystemFile(uri).base64()`: the calls a probe on the owner's phone made (Paseo 0.19.1, Expo SDK 57); one file per pick | `ExpoImageManipulator` (present; the call itself not verified) | `ExpoTwoWayAudio`, 16 kHz PCM (`createNativePcmRecorder`, the composer's engine), WAV written by the daemon | Paseo's own audio output (`playAudio` of the plugin SDK) on the stored file fetched (`attachment.audio`); without it, `ExpoAudio.AudioPlayer` on a file in the app's cache |
+| Android | `ExponentImagePicker.launchImageLibraryAsync` / `launchCameraAsync` (+ `requestCameraPermissionsAsync`), `ExpoDocumentPicker.getDocumentAsync`, bytes through `new FileSystem.FileSystemFile(uri).base64()`: the calls verified on an Android phone (Paseo 0.19.1, Expo SDK 57); one file per pick | `ExpoImageManipulator` (present; the call itself not verified) | `ExpoTwoWayAudio`, 16 kHz PCM (`createNativePcmRecorder`, the composer's engine), WAV written by the daemon | Paseo's own audio output (`playAudio` of the plugin SDK) on the stored file fetched (`attachment.audio`); without it, `ExpoAudio.AudioPlayer` on a file in the app's cache |
 | iOS | the same Expo APIs, not verified | the same, not verified | the same, not verified | the same, not verified |
 
 The phone path is undocumented: plugin code reaches the app's own Expo modules through
@@ -1164,25 +1164,15 @@ picker made for it, `<cache>/ImagePicker/<uuid>.jpeg` (`launchCameraAsync` delet
   dropped it; time behind the camera does not count, `activeFor`); whichever gets the file first
   takes the pick (`claim`), so it is never added twice.
 
-**What lost the photo, as far as the code tells** (the temporary diagnostics trail that found the
-following was removed again). On the owner's phone, with the recovery above in place, one JS
-context ran throughout, no form or field was drawn again, the app's state flipped background,
-active, background, active around the picker's launch, and the picker's promise answered with the
-photo after 4.8 s and 6.7 s: nothing was lost, and no recovery was needed. The original loss did
-not happen again, so its cause is not confirmed. The code as it was before the thumbnails from the
-daemon (`80fa019^`) was read for anything that such a flip could have reached (verified by reading
-it): its only `AppState` listeners were the outbox's save (`useSurfaceSession`: sends the edits
-not saved yet), voice typing's (it holds a dictation that runs; none ran) and the `VoiceInput`'s
-(it ended its own recording; none ran). None touched the picker's promise, the upload registry or
-the thumbnails: `uploads.ts` had no listener and no reset, a thumbnail left its map only when its
-upload or file was removed, and `AttachmentInput`'s `add` went on after the picker from its own
-closure and the module's registry, which a flip does not change. The field is drawn in the chat's
-row, not in a sheet or a `Modal` that could close with it. So the flip, which the trail shows is
-what a camera launch does, could not have dropped the photo or the thumbnails while the plugin's
-JavaScript lived; both symptoms together need it to have started anew (inferred: Android ending
-Paseo's process while the camera was in front, as the recovery assumes, or the plugin's client
-bundle evaluated again, which Paseo's registry does only for a changed bundle). The current code
-keeps both through that: the recovery, and thumbnails from the daemon.
+**What lost the photo, as far as the code tells.** The loss did not happen again once the
+recovery was in place, so its cause is not confirmed. Launching the camera flips the app's state
+between background and active; while the plugin's JavaScript lives, nothing that listens to that
+flip touches the picker's promise, the upload registry or the thumbnails (the only `AppState`
+listeners are the outbox's save, voice typing's and the `VoiceInput`'s), and the field is drawn
+in the chat's row, not in a sheet or a `Modal` that could close with it. Both symptoms together
+need the plugin's JavaScript to have started anew (inferred: Android ending Paseo's process while
+the camera was in front, or the client bundle evaluated again). The current code keeps both
+through that: the recovery above, and thumbnails from the daemon.
 
 One hazard of the flip was in the recovery itself, and is fixed: a look scheduled 10.5 s after an
 "active" counted the time since that "active" even when the app had gone behind the camera again,
@@ -1989,7 +1979,7 @@ in a browser): a run of line breaks becomes one space, and a typed Enter stores 
 
 **IME (Korean, Japanese, ...).** Writing back a text that differs from what an input holds
 resets a composition (a Korean final consonant is dropped, the cursor stutters on delete).
-The large editor's input is therefore uncontrolled: the host draws a sheet's content through
+The large editor's input is therefore uncontrolled: the host draws a modal's content through
 a portal, one step behind the form, so a controlled input there was handed the text of a
 moment ago on every keystroke. It keeps what is typed, and the model's text is written into
 it (by mounting it again) only when that text came from elsewhere: the agent, another
@@ -2298,3 +2288,15 @@ pressed during the glide writes that value.
 - `npm run typecheck` (plugin sources, then `scripts/`), `npm test`
 - `npm run measure` (scores the replies stored under `scripts/measure/runs/`)
 - Client audit: `rg -n "document\.|window\.|localStorage|navigator\.|<[a-z]+[ >]|className=|onClick=" client/`
+
+## Version history
+
+- **1.0.0**: the version submitted to the Paseo plugin registry. The whole A2UI v1.0 basic
+  catalog, OpenChoicePicker and Question, A2UI JSON and A2UI Express input, drafts saved on the
+  daemon, change tracking and conflict choices, the large editor, phone layouts, the sub-agent
+  and format settings, English and Korean.
+- **1.1.0**: StylePreview, DateRangeInput, AttachmentInput and VoiceInput; the time picker setting
+  (steppers or wheels); on phones a card docked above the keyboard and a full-screen editor
+  instead of the host's sheet; voice typing through Paseo's own dictation (experimental, off by
+  default) with a review step; a system prompt hint that shows a form whenever the user's answer
+  is needed; answers delivered before the form is marked, and kept answered across a restart.
