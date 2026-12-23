@@ -22,10 +22,6 @@ Choices, free text, sliders, chips, dates, tabs and modals, all from the standar
 
 A live style preview for "how faint, how large, which colour" questions, a period picked on one calendar, attachments and voice notes. Plus OpenChoicePicker and Question.
 
-| Style preview | Date range | Attachments and voice |
-|---|---|---|
-| <img src="assets/screenshots/15-style-preview.png" alt="A heading sample that follows a size slider and a colour choice" width="300"> | <img src="assets/screenshots/16-date-range.png" alt="A trip period picked on one calendar" width="300"> | <img src="assets/screenshots/17-attachments-voice.png" alt="Attached screenshots with thumbnails and a voice note" width="300"> |
-
 ## Beyond the standard
 
 When the agent changes a form you are filling in, every changed value is marked until you acknowledge it, and a field you were editing is never overwritten: you choose. Long answers get a large editor.
@@ -38,15 +34,13 @@ When the agent changes a form you are filling in, every changed value is marked 
 
 A tap on a text field opens a card docked above the keyboard, so what you type stays in view; the expand button opens a full-screen editor. Your edits are saved as you type, so you can start on one device and finish on another.
 
-| Form | Docked input | Full-screen editor | Date picker |
-|---|---|---|---|
-| <img src="assets/screenshots/06-phone-form.png" alt="The form on a phone" width="200"> | <img src="assets/screenshots/18-phone-dock.png" alt="A text field's card docked above the keyboard" width="200"> | <img src="assets/screenshots/08-phone-large-editor.png" alt="The full-screen editor on a phone" width="200"> | <img src="assets/screenshots/09-phone-date-picker.png" alt="The date picker as a bottom sheet" width="200"> |
+| Form | Date picker |
+|---|---|
+| <img src="assets/screenshots/06-phone-form.png" alt="The form on a phone" width="200"> | <img src="assets/screenshots/09-phone-date-picker.png" alt="The date picker as a bottom sheet" width="200"> |
 
 ## Voice typing (experimental)
 
 Off by default. When it is on, text fields get a microphone that uses Paseo's own speech recognition on your computer, and a voice note gets a transcript. Your words wait for review: listen, then use them, continue, record again or discard. For Korean, choose a multilingual model in Paseo (Settings > Host > Voice > Dictation > Speech-to-text > Local, for example SenseVoice or Whisper Turbo).
-
-<img src="assets/screenshots/19-voice-review.png" alt="Dictated words waiting for review with Use it, Continue recording, Record again and Discard" width="320">
 
 ## Install
 
